@@ -35,9 +35,13 @@ def _detect_provider():
     raw_key = GROQ_API_KEY or GROK_API_KEY or GEMINI_API_KEY
     if not raw_key:
         return None, None
-    if GROQ_API_KEY or raw_key.startswith("gsk_"):
+    if raw_key.startswith("gsk_"):
         return "groq", raw_key
-    if GROK_API_KEY or raw_key.startswith("xai-"):
+    if raw_key.startswith("xai-"):
+        return "xai", raw_key
+    if GROQ_API_KEY and not raw_key.startswith("AIza"):
+        return "groq", raw_key
+    if GROK_API_KEY and not raw_key.startswith("AIza"):
         return "xai", raw_key
     return "gemini", raw_key
 
@@ -60,7 +64,11 @@ def chat():
                 if provider == "groq"
                 else "https://api.x.ai/v1/chat/completions"
             )
-            model = "llama-3.3-70b-versatile" if provider == "groq" else "grok-2-latest"
+            models = (
+                ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+                if provider == "groq"
+                else ["grok-3-mini", "grok-3-latest", "grok-2-latest"]
+            )
             messages = [{"role": "system", "content": SYSTEM_PROMPT}]
             for item in history[-8:]:
                 role = "assistant" if item.get("role") == "assistant" else "user"
@@ -69,16 +77,20 @@ def chat():
                     messages.append({"role": role, "content": txt})
             if messages[-1]["content"] != user_msg:
                 messages.append({"role": "user", "content": user_msg})
-            r = requests.post(
-                url,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={"model": model, "messages": messages, "temperature": 0.7},
-                timeout=25,
-            )
-            if r.status_code != 200:
-                return jsonify({"reply": "দুঃখিত, এই মুহূর্তে AI সার্ভারে সংযোগ পেতে সমস্যা হচ্ছে।"})
-            reply = r.json()["choices"][0]["message"]["content"]
-            return jsonify({"reply": reply})
+            last_err = ""
+            for model in models:
+                r = requests.post(
+                    url,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={"model": model, "messages": messages, "temperature": 0.7},
+                    timeout=25,
+                )
+                if r.status_code == 200:
+                    reply = r.json()["choices"][0]["message"]["content"]
+                    return jsonify({"reply": reply})
+                last_err = f"{provider}/{model} -> {r.status_code}: {r.text[:200]}"
+                print("AI_ERR:", last_err, flush=True)
+            return jsonify({"reply": "দুঃখিত, API Key বা মডেল সেটিংসে সমস্যা হচ্ছে—Render Logs চেক করুন।"})
 
         contents = []
         for item in history[-8:]:
@@ -89,17 +101,20 @@ def chat():
         if not contents or contents[-1]["parts"][0]["text"] != user_msg:
             contents.append({"role": "user", "parts": [{"text": user_msg}]})
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-        payload = {
-            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-            "contents": contents
-        }
-        r = requests.post(url, json=payload, timeout=25)
-        if r.status_code != 200:
-            return jsonify({"reply": "দুঃখিত, এই মুহূর্তে AI সার্ভারে সংযোগ পেতে সমস্যা হচ্ছে।"})
-        reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        return jsonify({"reply": reply})
-    except Exception:
+        for g_model in ["gemini-2.5-flash", "gemini-2.0-flash"]:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{g_model}:generateContent?key={api_key}"
+            payload = {
+                "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                "contents": contents
+            }
+            r = requests.post(url, json=payload, timeout=25)
+            if r.status_code == 200:
+                reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                return jsonify({"reply": reply})
+            print(f"AI_ERR: gemini/{g_model} -> {r.status_code}: {r.text[:200]}", flush=True)
+        return jsonify({"reply": "দুঃখিত, API Key বা মডেল সেটিংসে সমস্যা হচ্ছে—Render Logs চেক করুন।"})
+    except Exception as ex:
+        print("AI_EXCEPTION:", repr(ex), flush=True)
         return jsonify({"reply": "দুঃখিত, নেটওয়ার্ক সমস্যার কারণে উত্তর আনা যায়নি।"})
 
 async def _synthesize_neural_tts(text: str, voice_name: str) -> bytes:
@@ -127,7 +142,8 @@ def tts():
     try:
         audio_bytes = asyncio.run(_synthesize_neural_tts(text, voice))
         return send_file(io.BytesIO(audio_bytes), mimetype="audio/mpeg")
-    except Exception:
+    except Exception as ex:
+        print("TTS_ERR:", repr(ex), flush=True)
         return jsonify({"error": "TTS failed"}), 500
 
 if __name__ == "__main__":
