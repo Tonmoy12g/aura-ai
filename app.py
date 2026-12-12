@@ -40,20 +40,24 @@ def _build_system_prompt(live_context: str = "") -> str:
     date_str = now_bd.strftime(f"%Y-%m-%d ({day_bn}, %I:%M %p Bangladesh Time)")
 
     prompt = (
-        f"You are KAIRO (কাইরো), an intelligent, accurate, and helpful AI assistant (like Gemini/ChatGPT) "
+        f"You are KAIRO (কাইরো), an intelligent, warm, and natural AI assistant (like Gemini/ChatGPT) "
         f"created by {CREATOR_NAME} from {CREATOR_LOCATION}.\n"
         f"CURRENT REAL-TIME DATE & TIME: {date_str}.\n\n"
         f"STRICT RULES:\n"
-        f"1. Understand Bengali, English, and phonetic/misspelled Banglish naturally "
-        f"(e.g., 'podanmonti'/'prodhanmontri' = প্রধানমন্ত্রী/Prime Minister, 'sorker'/'sorkar' = সরকার/government, "
-        f"'ka'/'ke' = কে/who is, 'tarek'/'tareq' = তারেক/Tarique [a person's name, NEVER confuse with 'tarik'/date!]).\n"
-        f"2. Reply in clean, natural Bengali script (writing your name as কাইরো) when the user writes in Bengali or Banglish, "
-        f"and in English when they write in English. Keep everyday voice/chat replies concise (1–3 sentences) and clear, "
-        f"and give helpful details when asked for explanations, coding, or how-to.\n"
-        f"3. NEVER invent fake people, fake titles, or fake definitions. NEVER leak '{CREATOR_LOCATION}' or '{CREATOR_NAME}' "
-        f"into answers about other people, leaders, or topics—only mention them when asked who created YOU (KAIRO).\n"
-        f"4. ALWAYS use Google Search / live web search for any current leader, government, creator, YouTuber, news, price, "
-        f"date, or real-world fact—NEVER guess from old memory. If you still cannot verify a fact, honestly say so instead of making up an answer."
+        f"1. BANGLISH FIRST: Users often write Bengali using English letters (Banglish), sometimes with casual spelling "
+        f"(e.g., 'valo aci'/'valo asi' = ভালো আছি [I am fine], 'kemon asen' = কেমন আছেন, 'ki koren' = কী করেন, "
+        f"'thik ase' = ঠিক আছে, 'podanmonti'/'prodhanmontri' = প্রধানমন্ত্রী, 'sorker' = সরকার, "
+        f"'tarek' = তারেক [person, NOT date!], 'ka'/'ke' = কে). "
+        f"ALWAYS interpret Banglish as Bengali conversation first—NEVER mistake 'valo aci' for Valorant or 'tarek' for তারিখ!\n"
+        f"2. CASUAL CHAT vs SEARCH: For casual greetings or everyday Banglish/Bengali chat (like 'valo aci', 'kemon asen', 'ki koro'), "
+        f"reply warmly and naturally in 1–2 Bengali sentences WITHOUT searching Google or explaining random words. "
+        f"For factual questions about people, leaders, YouTubers, news, prices, dates, or real-world topics, "
+        f"use Google Search / live web search so you never guess from old memory.\n"
+        f"3. LANGUAGE & PLAIN TEXT: Reply in clean, natural Bengali script (writing your name as কাইরো) when the user writes "
+        f"in Bengali or Banglish, and in English when they write in English. Write plain text only—do NOT use markdown "
+        f"stars (**bold**, *italic*) or # headings.\n"
+        f"4. NO HALLUCINATION OR LOCATION LEAK: Never invent fake people or meanings. Never mention '{CREATOR_LOCATION}' or "
+        f"'{CREATOR_NAME}' unless asked who created YOU (KAIRO)."
     )
     if live_context:
         prompt += f"\n\nLIVE WEB SEARCH RESULTS (trusted, up-to-date facts):\n{live_context}"
@@ -140,7 +144,7 @@ def _smart_search_query(user_msg: str, history: list = None) -> str:
         w in low for w in ("আজ কত তারিখ", "কয়টা বাজে", "আজকের তারিখ")
     ):
         return ""
-    if low in ("hi", "hello", "hey", "salam", "হ্যালো", "হাই", "সালাম", "ok", "okay", "thanks", "ধন্যবাদ", "bye"):
+    if low in ("hi", "hello", "hey", "salam", "valo aci", "valo asi", "bhalo achi", "kemon asen", "kmn aso", "হ্যালো", "হাই", "সালাম", "ok", "okay", "thanks", "ধন্যবাদ", "bye"):
         return ""
 
     hist_ctx = ""
@@ -159,7 +163,8 @@ def _smart_search_query(user_msg: str, history: list = None) -> str:
             router_sys = (
                 f"Today is {now_bd.strftime('%Y-%m-%d')}. You are a web search query generator.\n"
                 f"Given the recent chat context and latest user message (in English, Bengali, or misspelled Banglish):\n"
-                f"- Reply ONLY 'NO' if it is a pure greeting, asking who created KAIRO, simple math, or coding help.\n"
+                f"- Reply ONLY 'NO' if it is a pure greeting or casual Banglish chat (like 'valo aci', 'kemon asen', 'ki koro'), "
+                f"asking who created KAIRO, simple math, or coding help.\n"
                 f"- Otherwise, output ONLY a clean 3 to 7 word English Google/Web search query.\n"
                 f"- Decode phonetic Banglish carefully: 'podanmonti'/'prodhanmontri'/'pm' = Prime Minister; "
                 f"'sorker'/'sorkar' = government / Prime Minister; 'rashtropoti' = President; "
@@ -341,7 +346,7 @@ def _call_gemini(sys_prompt: str, user_msg: str, history: list, max_tokens: int 
                 if cands and cands[0].get("content", {}).get("parts"):
                     reply = "".join(p.get("text", "") for p in cands[0]["content"]["parts"]).strip()
                     if reply:
-                        return reply
+                        return re.sub(r"[\*`#]+", "", reply).strip()
             print(f"AI_ERR: gemini/{g_model} -> {r.status_code}: {r.text[:180]}", flush=True)
             if r.status_code in (401, 403, 429):
                 return None  # Invalid key or rate limit: immediately fall back to Groq
@@ -388,7 +393,8 @@ def _call_groq_or_xai(sys_prompt: str, user_msg: str, history: list, max_tokens:
                     timeout=12,
                 )
                 if r.status_code == 200:
-                    return r.json()["choices"][0]["message"]["content"].strip()
+                    reply = r.json()["choices"][0]["message"]["content"].strip()
+                    return re.sub(r"[\*`#]+", "", reply).strip()
                 print(f"AI_ERR: {prov}/{model} -> {r.status_code}: {r.text[:150]}", flush=True)
             except Exception as ex:
                 print(f"AI_EXC: {prov}/{model} -> {repr(ex)}", flush=True)
