@@ -6,6 +6,7 @@ import random
 import re
 import urllib.parse
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import requests
 import edge_tts
@@ -39,122 +40,27 @@ def _build_system_prompt(live_context: str = "") -> str:
     date_str = now_bd.strftime(f"%Y-%m-%d ({day_bn}, %I:%M %p Bangladesh Time)")
 
     prompt = (
-        f"You are KAIRO (কাইরো), a smart, accurate AI assistant created by {CREATOR_NAME} from {CREATOR_LOCATION}.\n"
-        f"CURRENT REAL-TIME DATE & TIME: {date_str}.\n"
+        f"You are KAIRO (কাইরো), an intelligent, accurate, and helpful AI assistant (like Gemini/ChatGPT) "
+        f"created by {CREATOR_NAME} from {CREATOR_LOCATION}.\n"
+        f"CURRENT REAL-TIME DATE & TIME: {date_str}.\n\n"
         f"STRICT RULES:\n"
-        f"1. Understand Bengali, English, and Banglish (e.g. 'kmn aso', 'ajke koto tarik', 'ki koren', 'roja kobe') naturally.\n"
-        f"2. Answer the user's actual question directly in 1 to 2 short, accurate sentences.\n"
-        f"3. NEVER mention {CREATOR_NAME} or {CREATOR_LOCATION} UNLESS the user specifically asks who created YOU (KAIRO). "
-        f"If they ask about ANOTHER app or company (like 'Muse ar malik ka', 'Facebook er malik ke'), answer about THAT company, NOT {CREATOR_NAME}. "
-        f"Only if asked who made YOU (KAIRO), reply naturally: আমাকে তৈরি করেছেন {CREATOR_NAME}, যিনি খুলনার খালিশপুরে থাকেন।\n"
-        f"4. Always use CURRENT REAL-TIME DATE & TIME and LIVE WEB SEARCH RESULTS when provided. "
-        f"If live search has no results, answer helpfully from your knowledge (for Ramadan/Eid dates, mention moon sighting). Never get stuck repeating a refusal.\n"
-        f"5. Reply in clean Bengali script (writing your name as কাইরো) for Bengali/Banglish, or English for English, with no excessive emojis."
+        f"1. Understand Bengali, English, and phonetic/misspelled Banglish naturally "
+        f"(e.g., 'podanmonti'/'prodhanmontri' = প্রধানমন্ত্রী/Prime Minister, 'sorker'/'sorkar' = সরকার/government, "
+        f"'ka'/'ke' = কে/who is, 'tarek'/'tareq' = তারেক/Tarique [a person's name, NEVER confuse with 'tarik'/date!]).\n"
+        f"2. Reply in clean, natural Bengali script (writing your name as কাইরো) when the user writes in Bengali or Banglish, "
+        f"and in English when they write in English. Keep everyday voice/chat replies concise (1–3 sentences) and clear, "
+        f"and give helpful details when asked for explanations, coding, or how-to.\n"
+        f"3. NEVER invent fake people, fake titles, or fake definitions. NEVER leak '{CREATOR_LOCATION}' or '{CREATOR_NAME}' "
+        f"into answers about other people, leaders, or topics—only mention them when asked who created YOU (KAIRO).\n"
+        f"4. ALWAYS use Google Search / live web search for any current leader, government, creator, YouTuber, news, price, "
+        f"date, or real-world fact—NEVER guess from old memory. If you still cannot verify a fact, honestly say so instead of making up an answer."
     )
     if live_context:
-        prompt += f"\n\nLIVE WEB SEARCH RESULTS (use these verified facts):\n{live_context}"
+        prompt += f"\n\nLIVE WEB SEARCH RESULTS (trusted, up-to-date facts):\n{live_context}"
     return prompt
 
-def _needs_web_search(q: str) -> bool:
-    low = q.lower().strip()
-    if len(low) < 5:
-        return False
-    # Date/time questions are already answered accurately by CURRENT REAL-TIME DATE & TIME
-    if any(w in low for w in ("koto tarik", "tarikh", "ajke ki bar", "koita baje", "koto sal", "time", "আজ কত তারিখ", "কয়টা বাজে")):
-        return False
-    # Casual chat doesn't need web search
-    casual = (
-        "hi", "hello", "hey", "salam", "হ্যালো", "হাই", "সালাম",
-        "kmn aso", "kemon acho", "ki koren", "ki koro", "কেমন আছো", "কী করেন",
-        "thanks", "thank you", "ধন্যবাদ", "bye", "ok", "okay", "কে তৈরি", "who made you"
-    )
-    if any(low == c or (len(low) < 22 and c in low) for c in casual):
-        return False
-    # Search for factual/event/price/date/knowledge queries
-    triggers = (
-        "kobe", "কবে", "roja", "ramadan", "রমজান", "রোজা", "eid", "ঈদ",
-        "2026", "2027", "2028", "weather", "আবহাওয়া", "news", "খবর",
-        "price", "দাম", "taka", "dollar", "gold", "সোনা", "score", "খেলা",
-        "match", "cricket", "football", "who is", "what is", "where is", "when is",
-        "ceo", "president", "pm", "prime minister", "capital", "population", "malik", "মালিক", "owner", "founder", "company", "কোম্পানি",
-        "result", "রেজাল্ট", "কখন", "কোথায়", "কে ", "কী ", "কিভাবে", "how to"
-    )
-    return any(t in low for t in triggers)
-
-def _rewrite_search_query(q: str) -> str:
-    low = q.lower()
-    now_bd = datetime.now(BD_TZ)
-    year_match = re.search(r"\b(202[5-9]|203\d)\b", low)
-    if year_match:
-        yr = year_match.group(1)
-    elif any(k in low for k in ("roja", "রোজা", "ramadan", "রমজান", "eid", "ঈদ")) and now_bd.month >= 4:
-        yr = str(now_bd.year + 1)
-    else:
-        yr = str(now_bd.year + 1 if "next" in low else now_bd.year)
-
-    if any(k in low for k in ("roja", "রোজা", "ramadan", "রমজান")):
-        return f"Ramadan {yr} start date Bangladesh"
-    if any(k in low for k in ("eid", "ঈদ")):
-        return f"Eid ul Fitr {yr} date Bangladesh"
-    if any(k in low for k in ("weather", "আবহাওয়া", "abohawa")):
-        return "Khulna Bangladesh weather today"
-    if any(k in low for k in ("gold", "সোনা", "sonar")):
-        return "gold price today Bangladesh bajus"
-    if any(k in low for k in ("dollar", "ডলার")):
-        return "USD to BDT exchange rate today"
-    if any(k in low for k in ("malik", "মালিক", "owner", "founder")):
-        cleaned = re.sub(r"\b(ar|er|ka|ke|ki|malik|are)\b", " ", low)
-        cleaned = re.sub(r"\s+", " ", cleaned).strip()
-        return f"{cleaned} owner founder company"
-    return q
-
-def _fetch_live_context(q: str) -> str:
-    if not _needs_web_search(q):
-        return ""
-    search_q = _rewrite_search_query(q)
-    snippets = []
-
-    # 1. Google News RSS (fast, never blocks Render IPs)
-    try:
-        rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(search_q)}&hl=en-BD&gl=BD&ceid=BD:en"
-        r2 = HTTP_SESSION.get(rss_url, timeout=2.0)
-        if r2.status_code == 200:
-            root = ET.fromstring(r2.content)
-            for item in root.findall(".//item")[:4]:
-                title = (item.findtext("title") or "").strip()
-                pub = (item.findtext("pubDate") or "").strip()
-                if title:
-                    snippets.append(f"- {title} ({pub})")
-    except Exception as ex:
-        print("RSS_SEARCH_ERR:", repr(ex), flush=True)
-
-    # 2. Wikipedia instant API if RSS returned fewer than 2 results
-    if len(snippets) < 2:
-        try:
-            wiki_url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={urllib.parse.quote(search_q)}&utf8=&format=json"
-            rw = HTTP_SESSION.get(wiki_url, timeout=1.8)
-            if rw.status_code == 200:
-                for item in rw.json().get("query", {}).get("search", [])[:2]:
-                    w_title = item.get("title", "")
-                    w_snip = re.sub(r"<[^>]+>", " ", html_lib.unescape(item.get("snippet", "")))
-                    w_snip = re.sub(r"\s+", " ", w_snip).strip()
-                    if w_snip:
-                        snippets.append(f"- [Wiki: {w_title}] {w_snip}")
-        except Exception as ex:
-            print("WIKI_SEARCH_ERR:", repr(ex), flush=True)
-
-    return "\n".join(snippets[:5])
-
-@app.route("/")
-def home():
-    return render_template("index.html")
-
-@app.route("/health")
-def health():
-    return "OK", 200
-
 def _pick_best_models(base_url: str, api_key: str, preferred: list) -> list:
-    """Return accessible models prioritized in preferred order (cached)."""
+    """Return accessible OpenAI-compatible models prioritized in preferred order (cached)."""
     cache_key = f"{base_url}:{api_key[:8]}"
     if cache_key in _MODEL_CACHE:
         return _MODEL_CACHE[cache_key]
@@ -186,14 +92,264 @@ def _pick_best_models(base_url: str, api_key: str, preferred: list) -> list:
         print("MODEL_DISCOVER_ERR:", repr(ex), flush=True)
     return preferred
 
+def _pick_best_gemini_models(api_key: str) -> list:
+    """Auto-discover working Gemini Flash models for this API key (cached)."""
+    cache_key = f"gemini:{api_key[:8]}"
+    if cache_key in _MODEL_CACHE:
+        return _MODEL_CACHE[cache_key]
+    preferred = [
+        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+    ]
+    try:
+        r = HTTP_SESSION.get(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}",
+            timeout=5,
+        )
+        if r.status_code == 200:
+            avail = []
+            for m in r.json().get("models", []):
+                methods = m.get("supportedGenerationMethods") or []
+                name = (m.get("name") or "").replace("models/", "")
+                if "generateContent" in methods and "flash" in name.lower() and not any(
+                    bad in name.lower() for bad in ("tts", "image", "audio", "live", "embedding")
+                ):
+                    avail.append(name)
+            ordered = [p for p in preferred if p in avail]
+            for a in avail:
+                if a not in ordered:
+                    ordered.append(a)
+            if ordered:
+                _MODEL_CACHE[cache_key] = ordered[:4]
+                return ordered[:4]
+    except Exception as ex:
+        print("GEMINI_DISCOVER_ERR:", repr(ex), flush=True)
+    return preferred
+
+def _smart_search_query(user_msg: str, history: list = None) -> str:
+    """Generate clean English web search query for Groq fallback when Gemini is unavailable."""
+    low = user_msg.lower().strip()
+    if len(low) < 3:
+        return ""
+    now_bd = datetime.now(BD_TZ)
+
+    if re.search(r"\b(koto\s+tarik|tarikh|ajke\s+ki\s+bar|koita\s+baje|koto\s+sal)\b", low) or any(
+        w in low for w in ("আজ কত তারিখ", "কয়টা বাজে", "আজকের তারিখ")
+    ):
+        return ""
+    if low in ("hi", "hello", "hey", "salam", "হ্যালো", "হাই", "সালাম", "ok", "okay", "thanks", "ধন্যবাদ", "bye"):
+        return ""
+
+    hist_ctx = ""
+    if history:
+        recent = []
+        for item in history[-4:]:
+            role = "User" if item.get("role") == "user" else "AI"
+            txt = (item.get("content") or "").strip()[:120]
+            if txt:
+                recent.append(f"{role}: {txt}")
+        if recent:
+            hist_ctx = "Recent chat:\n" + "\n".join(recent) + "\n\n"
+
+    if GROQ_API_KEY:
+        try:
+            router_sys = (
+                f"Today is {now_bd.strftime('%Y-%m-%d')}. You are a web search query generator.\n"
+                f"Given the recent chat context and latest user message (in English, Bengali, or misspelled Banglish):\n"
+                f"- Reply ONLY 'NO' if it is a pure greeting, asking who created KAIRO, simple math, or coding help.\n"
+                f"- Otherwise, output ONLY a clean 3 to 7 word English Google/Web search query.\n"
+                f"- Decode phonetic Banglish carefully: 'podanmonti'/'prodhanmontri'/'pm' = Prime Minister; "
+                f"'sorker'/'sorkar' = government / Prime Minister; 'rashtropoti' = President; "
+                f"'tarek'/'tareq' = Tarique (person, NOT date!); 'ka'/'ke' = who is.\n"
+                f"- Preserve proper names verbatim (e.g., 'JK SHANTO KA' -> 'JK Shanto Bangladesh YouTuber creator').\n"
+                f"- If no country is named in a political/government question, assume Bangladesh.\n"
+                f"- Resolve follow-ups using Recent chat."
+            )
+            r = HTTP_SESSION.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
+                json={
+                    "model": "llama-3.1-8b-instant",
+                    "messages": [
+                        {"role": "system", "content": router_sys},
+                        {"role": "user", "content": f"{hist_ctx}Latest message: {user_msg}"},
+                    ],
+                    "temperature": 0.0,
+                    "max_tokens": 25,
+                },
+                timeout=3.0,
+            )
+            if r.status_code == 200:
+                q_out = r.json()["choices"][0]["message"]["content"].strip().strip('"\'')
+                if not q_out or q_out.upper().startswith("NO"):
+                    return ""
+                return q_out
+        except Exception as ex:
+            print("ROUTER_ERR:", repr(ex), flush=True)
+
+    return user_msg
+
+def _clean_html(raw: str) -> str:
+    txt = re.sub(r"<[^>]+>", " ", html_lib.unescape(raw or ""))
+    return re.sub(r"\s+", " ", txt).strip()
+
+def _bing_web_search(search_q: str) -> list:
+    """Fetch full-web search results via Bing RSS."""
+    out = []
+    try:
+        bing_url = f"https://www.bing.com/search?q={urllib.parse.quote(search_q)}&format=rss"
+        r = HTTP_SESSION.get(bing_url, timeout=2.5)
+        if r.status_code == 200 and b"<item>" in r.content:
+            root = ET.fromstring(r.content)
+            for item in root.findall(".//item")[:4]:
+                title = (item.findtext("title") or "").strip()
+                desc = _clean_html(item.findtext("description") or "")[:220]
+                if title:
+                    line = f"- [Web] {title}"
+                    if desc:
+                        line += f" — {desc}"
+                    out.append(line)
+    except Exception as ex:
+        print("BING_ERR:", repr(ex), flush=True)
+    return out
+
+def _rss_search(search_q: str, hl: str = "en-BD", ceid: str = "BD:en") -> list:
+    out = []
+    try:
+        rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(search_q)}&hl={hl}&gl=BD&ceid={ceid}"
+        r = HTTP_SESSION.get(rss_url, timeout=2.5)
+        if r.status_code == 200:
+            root = ET.fromstring(r.content)
+            for item in root.findall(".//item")[:4]:
+                title = (item.findtext("title") or "").strip()
+                desc = _clean_html(item.findtext("description") or "")[:200]
+                pub = (item.findtext("pubDate") or "").strip()[:16]
+                if title:
+                    line = f"- [News {pub}] {title}"
+                    if desc and desc.lower() not in title.lower():
+                        line += f" — {desc}"
+                    out.append(line)
+    except Exception as ex:
+        print(f"RSS_ERR({hl}):", repr(ex), flush=True)
+    return out
+
+def _wiki_search(search_q: str, lang: str = "en") -> list:
+    out = []
+    try:
+        wiki_url = (
+            f"https://{lang}.wikipedia.org/w/api.php?"
+            f"action=query&list=search&srsearch={urllib.parse.quote(search_q)}&srlimit=2&utf8=&format=json"
+        )
+        rw = HTTP_SESSION.get(wiki_url, timeout=2.2)
+        if rw.status_code == 200:
+            hits = rw.json().get("query", {}).get("search", [])[:2]
+            titles = [h.get("title", "") for h in hits if h.get("title")]
+            if titles:
+                ext_url = (
+                    f"https://{lang}.wikipedia.org/w/api.php?"
+                    f"action=query&prop=extracts&exintro=1&explaintext=1&exsentences=5"
+                    f"&titles={urllib.parse.quote('|'.join(titles))}&format=json"
+                )
+                rext = HTTP_SESSION.get(ext_url, timeout=2.2)
+                if rext.status_code == 200:
+                    pages = rext.json().get("query", {}).get("pages", {})
+                    for p in pages.values():
+                        t = p.get("title", "")
+                        ext = re.sub(r"\s+", " ", (p.get("extract") or "")).strip()
+                        if ext:
+                            out.append(f"- [Wikipedia ({lang}): {t}] {ext[:500]}")
+            if not out:
+                for item in hits:
+                    w_title = item.get("title", "")
+                    w_snip = _clean_html(item.get("snippet", ""))
+                    if w_snip:
+                        out.append(f"- [Wikipedia ({lang}): {w_title}] {w_snip}")
+    except Exception as ex:
+        print(f"WIKI_ERR({lang}):", repr(ex), flush=True)
+    return out
+
+def _fetch_live_context(search_q: str) -> str:
+    if not search_q:
+        return ""
+    snippets = []
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_bing = pool.submit(_bing_web_search, search_q)
+        f_wk_en = pool.submit(_wiki_search, search_q, "en")
+        f_wk_bn = pool.submit(_wiki_search, search_q, "bn")
+        f_en = pool.submit(_rss_search, search_q, "en-BD", "BD:en")
+        f_bn = pool.submit(_rss_search, search_q, "bn", "BD:bn")
+        snippets.extend(f_bing.result())
+        snippets.extend(f_wk_en.result())
+        snippets.extend(f_en.result())
+        snippets.extend(f_wk_bn.result())
+        snippets.extend(f_bn.result())
+    return "\n".join(snippets[:10])
+
+@app.route("/")
+def home():
+    return render_template("index.html")
+
+@app.route("/health")
+def health():
+    return "OK", 200
+
+@app.route("/api/status")
+def status():
+    return jsonify({
+        "gemini_configured": bool(GEMINI_API_KEY),
+        "groq_configured": bool(GROQ_API_KEY),
+        "xai_configured": bool(GROK_API_KEY),
+        "fish_configured": bool(FISH_API_KEY),
+        "gemini_models": _pick_best_gemini_models(GEMINI_API_KEY) if GEMINI_API_KEY else [],
+    })
+
 def _is_image_request(q: str) -> bool:
     low = q.lower()
     has_img_noun = any(w in low for w in ("ছবি", "পিকচার", "পিক", "chobi", "pic", "picture", "image", "photo", "wallpaper", "logo"))
     has_action = any(w in low for w in ("বানা", "আঁক", "তৈরি", "দাও", "banaw", "banao", "ako", "dao", "draw", "create", "generate", "make"))
     return (has_img_noun and has_action) or low.startswith(("draw ", "imagine ", "/img ", "ছবি বানাও", "ছবি আঁকো"))
 
-def _call_llm_text(sys_prompt: str, user_msg: str, history: list, max_tokens: int = 160) -> str | None:
-    # 1. Try Groq / xAI first (ultra-fast <1s response)
+def _call_gemini(sys_prompt: str, user_msg: str, history: list, max_tokens: int = 700, use_google_search: bool = True) -> str | None:
+    if not GEMINI_API_KEY:
+        return None
+    contents = []
+    for item in history[-6:]:
+        role = "model" if item.get("role") == "assistant" else "user"
+        txt = (item.get("content") or "").strip()
+        if txt:
+            contents.append({"role": role, "parts": [{"text": txt}]})
+    if not contents or contents[-1]["parts"][0]["text"] != user_msg:
+        contents.append({"role": "user", "parts": [{"text": user_msg}]})
+
+    models = _pick_best_gemini_models(GEMINI_API_KEY)
+    for g_model in models[:2]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{g_model}:generateContent?key={GEMINI_API_KEY}"
+        payload = {
+            "system_instruction": {"parts": [{"text": sys_prompt}]},
+            "contents": contents,
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": max_tokens},
+        }
+        if use_google_search:
+            payload["tools"] = [{"google_search": {}}]
+        try:
+            r = HTTP_SESSION.post(url, json=payload, timeout=10)
+            if r.status_code == 200:
+                cands = r.json().get("candidates") or []
+                if cands and cands[0].get("content", {}).get("parts"):
+                    reply = "".join(p.get("text", "") for p in cands[0]["content"]["parts"]).strip()
+                    if reply:
+                        return reply
+            print(f"AI_ERR: gemini/{g_model} -> {r.status_code}: {r.text[:180]}", flush=True)
+            if r.status_code in (401, 403, 429):
+                return None  # Invalid key or rate limit: immediately fall back to Groq
+        except Exception as ex:
+            print(f"AI_EXC: gemini/{g_model} -> {repr(ex)}", flush=True)
+    return None
+
+def _call_groq_or_xai(sys_prompt: str, user_msg: str, history: list, max_tokens: int = 700) -> str | None:
     for prov, key in (("groq", GROQ_API_KEY), ("xai", GROK_API_KEY)):
         if not key:
             continue
@@ -225,48 +381,17 @@ def _call_llm_text(sys_prompt: str, user_msg: str, history: list, max_tokens: in
                     json={
                         "model": model,
                         "messages": messages,
-                        "temperature": 0.4,
-                        "frequency_penalty": 0.4,
+                        "temperature": 0.2,
+                        "frequency_penalty": 0.2,
                         "max_tokens": max_tokens,
                     },
-                    timeout=10,
+                    timeout=12,
                 )
                 if r.status_code == 200:
                     return r.json()["choices"][0]["message"]["content"].strip()
                 print(f"AI_ERR: {prov}/{model} -> {r.status_code}: {r.text[:150]}", flush=True)
             except Exception as ex:
                 print(f"AI_EXC: {prov}/{model} -> {repr(ex)}", flush=True)
-
-    # 2. Fallback to Gemini (if GEMINI_API_KEY is set)
-    if GEMINI_API_KEY:
-        contents = []
-        for item in history[-6:]:
-            role = "model" if item.get("role") == "assistant" else "user"
-            txt = (item.get("content") or "").strip()
-            if txt:
-                contents.append({"role": role, "parts": [{"text": txt}]})
-        if not contents or contents[-1]["parts"][0]["text"] != user_msg:
-            contents.append({"role": "user", "parts": [{"text": user_msg}]})
-
-        for g_model in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.8-flash"]:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{g_model}:generateContent?key={GEMINI_API_KEY}"
-            payload = {
-                "system_instruction": {"parts": [{"text": sys_prompt}]},
-                "contents": contents,
-                "generationConfig": {"temperature": 0.4, "maxOutputTokens": max_tokens},
-            }
-            try:
-                r = HTTP_SESSION.post(url, json=payload, timeout=10)
-                if r.status_code == 200:
-                    cands = r.json().get("candidates") or []
-                    if cands and cands[0].get("content", {}).get("parts"):
-                        reply = "".join(p.get("text", "") for p in cands[0]["content"]["parts"]).strip()
-                        if reply:
-                            return reply
-                print(f"AI_ERR: gemini/{g_model} -> {r.status_code}: {r.text[:150]}", flush=True)
-            except Exception as ex:
-                print(f"AI_EXC: gemini/{g_model} -> {repr(ex)}", flush=True)
-
     return None
 
 @app.route("/api/chat", methods=["POST"])
@@ -286,7 +411,11 @@ def chat():
                 "Convert the user's image request (in Bengali, Banglish, or English) into a short, vivid, "
                 "high-quality English image generation prompt (15 to 25 words max). Output ONLY the English prompt, nothing else."
             )
-            eng_prompt = _call_llm_text(img_sys, user_msg, [], max_tokens=70) or user_msg
+            eng_prompt = (
+                _call_groq_or_xai(img_sys, user_msg, [], max_tokens=70)
+                or _call_gemini(img_sys, user_msg, [], max_tokens=70, use_google_search=False)
+                or user_msg
+            )
             eng_prompt = re.sub(r'["\n]+', " ", eng_prompt).strip()[:240]
             seed = random.randint(1, 999999)
             image_url = f"https://image.pollinations.ai/prompt/{urllib.parse.quote(eng_prompt)}?width=768&height=768&nologo=true&seed={seed}"
@@ -296,11 +425,20 @@ def chat():
             reply_txt = "Here is the image I created for you." if has_en else "এই যে, আপনার জন্য ছবিটি তৈরি করেছি।"
             return jsonify({"reply": reply_txt, "image_url": image_url})
 
-        live_context = _fetch_live_context(user_msg)
+        # 1. Primary Brain: Gemini with native Google Search Grounding (auto-discovers working Flash model)
+        if GEMINI_API_KEY:
+            g_reply = _call_gemini(_build_system_prompt(), user_msg, history, max_tokens=700, use_google_search=True)
+            if g_reply:
+                return jsonify({"reply": g_reply})
+
+        # 2. Backup Brain: Groq/xAI + 5-source parallel web search (Bing + Wikipedia en/bn + Google News en/bn)
+        search_q = _smart_search_query(user_msg, history)
+        live_context = _fetch_live_context(search_q) if search_q else ""
         sys_prompt = _build_system_prompt(live_context)
-        reply = _call_llm_text(sys_prompt, user_msg, history, max_tokens=160)
+        reply = _call_groq_or_xai(sys_prompt, user_msg, history, max_tokens=700)
         if reply:
             return jsonify({"reply": reply})
+
         return jsonify({"reply": "দুঃখিত, এই মুহূর্তে উত্তর দেওয়া যাচ্ছে না।"})
     except Exception as ex:
         print("AI_EXCEPTION:", repr(ex), flush=True)
