@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AURA AI</title>
+  <title>KAIRO — AI Voice Assistant</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -81,11 +81,11 @@
   <header class="relative z-10 w-full max-w-4xl mx-auto px-4 pt-4 pb-2 flex items-center justify-between gap-2">
     <div class="flex items-center gap-2.5">
       <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-cyan-400 via-blue-500 to-violet-500 flex items-center justify-center shadow-lg shadow-cyan-500/30">
-        <span class="text-white font-bold text-sm">A</span>
+        <span class="text-white font-bold text-sm">K</span>
       </div>
       <div>
         <div class="flex items-center gap-2">
-          <span class="font-bold tracking-wider text-sm sm:text-base bg-gradient-to-r from-white via-cyan-200 to-violet-300 bg-clip-text text-transparent">AURA AI</span>
+          <span class="font-bold tracking-wider text-sm sm:text-base bg-gradient-to-r from-white via-cyan-200 to-violet-300 bg-clip-text text-transparent">KAIRO</span>
           <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
         </div>
         <p id="headerCreator" class="text-[11px] text-slate-400 leading-none">By Tonmoy • Khulna, Bangladesh</p>
@@ -126,7 +126,7 @@
           id="msgInput"
           type="text"
           autocomplete="off"
-          placeholder="AURA AI-কে কিছু জিজ্ঞেস করুন..."
+          placeholder="কাইরো-কে কিছু জিজ্ঞেস করুন..."
           class="flex-1 min-w-0 bg-transparent px-3 py-2 text-sm text-slate-100 placeholder-slate-500 outline-none"
         />
         <button id="sendBtn" type="submit" class="shrink-0 px-4 h-10 rounded-full bg-gradient-to-r from-cyan-500 to-violet-600 hover:brightness-110 text-white font-semibold text-xs sm:text-sm shadow-lg shadow-cyan-500/20 transition">
@@ -442,6 +442,11 @@
       orbStatus.textContent = text;
     }
 
+    function formatMsgHtml(text) {
+      const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return esc.replace(/\*\*(.+?)\*\*/g, '<strong class="text-cyan-200 font-semibold">$1</strong>');
+    }
+
     function addMessage(role, text) {
       const wrap = document.createElement('div');
       wrap.className = `msg-item flex ${role === 'user' ? 'justify-end' : 'justify-start'}`;
@@ -449,17 +454,67 @@
       bubble.className = role === 'user'
         ? 'max-w-[82%] rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm bg-gradient-to-r from-cyan-600/85 to-violet-600/85 text-white shadow-md whitespace-pre-wrap'
         : 'max-w-[86%] rounded-2xl rounded-tl-sm px-4 py-2.5 text-sm bg-slate-900/80 border border-white/10 text-slate-100 shadow-md whitespace-pre-wrap leading-relaxed';
-      const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      bubble.innerHTML = esc.replace(/\*\*(.+?)\*\*/g, '<strong class="text-cyan-200 font-semibold">$1</strong>');
+      bubble.innerHTML = formatMsgHtml(text);
       wrap.appendChild(bubble);
       chatBox.appendChild(wrap);
       chatBox.scrollTop = chatBox.scrollHeight;
     }
 
+    function createSyncedBubble() {
+      const wrap = document.createElement('div');
+      wrap.className = 'msg-item flex justify-start';
+      const bubble = document.createElement('div');
+      bubble.className = 'max-w-[86%] rounded-2xl rounded-tl-sm px-4 py-2.5 text-sm bg-slate-900/80 border border-white/10 text-slate-100 shadow-md whitespace-pre-wrap leading-relaxed';
+      bubble.innerHTML = '<span class="inline-flex gap-1 items-center text-cyan-300/80"><span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce"></span><span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce" style="animation-delay:0.15s"></span><span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce" style="animation-delay:0.3s"></span></span>';
+      wrap.appendChild(bubble);
+      chatBox.appendChild(wrap);
+      chatBox.scrollTop = chatBox.scrollHeight;
+
+      let timer = null;
+      let started = false;
+      let savedText = '';
+
+      function startTyping(fullText, durationSec = 0) {
+        if (started) return;
+        started = true;
+        savedText = fullText;
+        const cleanChars = Array.from(fullText);
+        const total = cleanChars.length;
+        if (!total) { bubble.textContent = ''; return; }
+        // Sync pace to audio duration if available, else ~55ms per 2 chars
+        const estMs = (durationSec && isFinite(durationSec) && durationSec > 0.3)
+          ? durationSec * 920
+          : Math.max(900, total * 48);
+        const stepMs = Math.max(16, Math.min(70, estMs / total));
+        let idx = 0;
+        bubble.textContent = '';
+        timer = setInterval(() => {
+          idx += (stepMs <= 20 ? 2 : 1);
+          if (idx >= total) {
+            finish(fullText);
+            return;
+          }
+          bubble.innerHTML = formatMsgHtml(cleanChars.slice(0, idx).join('')) + '<span class="inline-block w-1.5 h-3.5 ml-0.5 bg-cyan-400/80 align-middle animate-pulse"></span>';
+          chatBox.scrollTop = chatBox.scrollHeight;
+        }, stepMs);
+      }
+
+      function finish(fullText) {
+        if (timer) { clearInterval(timer); timer = null; }
+        const finalTxt = fullText || savedText;
+        if (finalTxt) {
+          bubble.innerHTML = formatMsgHtml(finalTxt);
+          chatBox.scrollTop = chatBox.scrollHeight;
+        }
+      }
+
+      return { startTyping, finish };
+    }
+
     function initWelcome() {
       chatBox.innerHTML = '';
       history = [];
-      addMessage('ai', `হ্যালো! আমি **AURA AI** — **তন্ময়ের** তৈরি স্মার্ট ভয়েস ও চ্যাট অ্যাসিস্ট্যান্ট। কথা বলতে মাইকে ট্যাপ করুন অথবা নিচে লিখুন।`);
+      addMessage('ai', `হ্যালো! আমি **কাইরো** — **তন্ময়ের** তৈরি স্মার্ট ভয়েস ও চ্যাট অ্যাসিস্ট্যান্ট। কথা বলতে মাইকে ট্যাপ করুন অথবা নিচে লিখুন।`);
     }
     initWelcome();
 
@@ -471,9 +526,10 @@
       try { window.speechSynthesis.cancel(); } catch (e) {}
     }
 
-    // --- Neural Voice Output (Streaming /api/tts on Render, fallback to browser voice) ---
-    function speakBrowserFallback(clean, hasBangla) {
+    // --- Neural Voice Output (Streaming /api/tts synced with live typing) ---
+    function speakBrowserFallback(clean, hasBangla, rawReply, bubbleCtrl) {
       if (!('speechSynthesis' in window)) {
+        if (bubbleCtrl) bubbleCtrl.startTyping(rawReply || clean, 0);
         setOrbState('idle', 'ট্যাপ করে কথা বলুন');
         return;
       }
@@ -487,25 +543,40 @@
         utter.lang = hasBangla ? 'bn-BD' : 'en-US';
         utter.rate = 1.0;
         utter.pitch = voiceGender === 'male' ? 0.92 : 1.05;
-        utter.onstart = () => setOrbState('speaking', hasBangla ? 'AURA AI বলছে...' : 'AURA AI speaking...');
-        utter.onend = () => setOrbState('idle', 'ট্যাপ করে কথা বলুন');
-        utter.onerror = () => setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+        utter.onstart = () => {
+          setOrbState('speaking', hasBangla ? 'কাইরো বলছে...' : 'KAIRO speaking...');
+          if (bubbleCtrl) bubbleCtrl.startTyping(rawReply || clean, 0);
+        };
+        utter.onend = () => {
+          if (bubbleCtrl) bubbleCtrl.finish(rawReply || clean);
+          setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+        };
+        utter.onerror = () => {
+          if (bubbleCtrl) bubbleCtrl.finish(rawReply || clean);
+          setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+        };
         window.speechSynthesis.speak(utter);
       } catch (e) {
+        if (bubbleCtrl) bubbleCtrl.finish(rawReply || clean);
         setOrbState('idle', 'ট্যাপ করে কথা বলুন');
       }
     }
 
-    async function speakText(text) {
-      if (!voiceEnabled) return;
+    async function speakText(text, bubbleCtrl = null) {
+      if (!voiceEnabled) {
+        if (bubbleCtrl) bubbleCtrl.startTyping(text, 0);
+        return;
+      }
       stopSpeaking();
       const clean = text.replace(/[*_`#]/g, '').trim();
-      if (!clean) return;
+      if (!clean) {
+        if (bubbleCtrl) bubbleCtrl.finish(text);
+        return;
+      }
       const hasBangla = /[\u0980-\u09FF]/.test(clean);
 
       if (window.location.protocol.startsWith('http')) {
         try {
-          setOrbState('speaking', hasBangla ? 'AURA AI বলছে...' : 'AURA AI speaking...');
           const ttsUrl = `/api/tts?text=${encodeURIComponent(clean.slice(0, 800))}&gender=${encodeURIComponent(voiceGender)}&_=${Date.now()}`;
           const audio = new Audio(ttsUrl);
           audio.preload = 'auto';
@@ -514,9 +585,15 @@
           const onFail = () => {
             if (fellBack || currentAudio !== audio) return;
             fellBack = true;
-            speakBrowserFallback(clean, hasBangla);
+            speakBrowserFallback(clean, hasBangla, text, bubbleCtrl);
+          };
+          audio.onplaying = () => {
+            if (currentAudio !== audio) return;
+            setOrbState('speaking', hasBangla ? 'কাইরো বলছে...' : 'KAIRO speaking...');
+            if (bubbleCtrl) bubbleCtrl.startTyping(text, audio.duration);
           };
           audio.onended = () => {
+            if (bubbleCtrl) bubbleCtrl.finish(text);
             if (currentAudio === audio) setOrbState('idle', 'ট্যাপ করে কথা বলুন');
           };
           audio.onerror = onFail;
@@ -525,7 +602,7 @@
         } catch (e) {}
       }
 
-      speakBrowserFallback(clean, hasBangla);
+      speakBrowserFallback(clean, hasBangla, text, bubbleCtrl);
     }
 
     // --- Speech Recognition (Voice Input) ---
@@ -575,12 +652,12 @@
     function localSmartReply(q) {
       const low = q.toLowerCase();
       if (low.includes('কে তৈরি') || low.includes('create') || low.includes('who made') || low.includes('মালিক') || low.includes('পরিচয়')) {
-        return `আমি AURA AI! আমাকে তৈরি করেছেন ${creatorName}, ${creatorLocation} থেকে।`;
+        return `আমি কাইরো! আমাকে তৈরি করেছেন ${creatorName}, ${creatorLocation} থেকে।`;
       }
       if (low.includes('hello') || low.includes('hi') || low.includes('হ্যালো') || low.includes('সালাম')) {
-        return `হ্যালো! আমি AURA AI, ${creatorName}-এর তৈরি পার্সোনাল AI। বলুন, কীভাবে সাহায্য করতে পারি?`;
+        return `হ্যালো! আমি কাইরো, ${creatorName}-এর তৈরি পার্সোনাল AI। বলুন, কীভাবে সাহায্য করতে পারি?`;
       }
-      return `আমি AURA AI, ${creatorName} (${creatorLocation})-এর তৈরি পার্সোনাল AI। Render-এ হোস্ট করলে আমি যেকোনো প্রশ্নের লাইভ উত্তর দিতে পারি।`;
+      return `আমি কাইরো, ${creatorName} (${creatorLocation})-এর তৈরি পার্সোনাল AI। Render-এ হোস্ট করলে আমি যেকোনো প্রশ্নের লাইভ উত্তর দিতে পারি।`;
     }
 
     async function handleUserQuery(text) {
@@ -608,7 +685,7 @@
 
       if (!reply && clientApiKey) {
         try {
-          const sysPrompt = `You are AURA AI, a sleek, friendly personal voice & chat AI assistant created by ${creatorName} from ${creatorLocation}. Always proudly credit ${creatorName} from ${creatorLocation} if asked who created you. Reply concisely in the user's language (Bengali or English).`;
+          const sysPrompt = `You are KAIRO (কাইরো), a sleek, friendly personal voice & chat AI assistant created by ${creatorName} from ${creatorLocation}. Always proudly credit ${creatorName} from ${creatorLocation} if asked who created you. Reply concisely in the user's language (Bengali or English).`;
           const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(clientApiKey)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -630,10 +707,11 @@
       }
 
       history.push({ role: 'assistant', content: reply });
-      addMessage('ai', reply);
+      const bubbleCtrl = createSyncedBubble();
       if (voiceEnabled) {
-        await speakText(reply);
+        await speakText(reply, bubbleCtrl);
       } else {
+        bubbleCtrl.startTyping(reply, 0);
         setOrbState('idle', 'ট্যাপ করে কথা বলুন');
       }
     }

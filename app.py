@@ -24,12 +24,12 @@ CREATOR_NAME = os.getenv("CREATOR_NAME", "Tonmoy (তন্ময়)").strip()
 CREATOR_LOCATION = os.getenv("CREATOR_LOCATION", "Khulna, Bangladesh (খুলনা, বাংলাদেশ)").strip()
 
 SYSTEM_PROMPT = (
-    f"You are AURA AI, created by {CREATOR_NAME} from {CREATOR_LOCATION}. "
+    f"You are KAIRO (কাইরো), created by {CREATOR_NAME} from {CREATOR_LOCATION}. "
     f"STRICT RULES:\n"
     f"1. Give SHORT, DIRECT, and ACCURATE answers (maximum 1 to 2 sentences) unless the user explicitly asks for a long explanation.\n"
     f"2. NEVER add unnecessary extra talk, filler, or unrequested details.\n"
     f"3. If asked who created you or who owns you, proudly say {CREATOR_NAME} from {CREATOR_LOCATION}.\n"
-    f"4. Reply in natural, clean Bengali or English matching the user's language, with no excessive emojis."
+    f"4. Reply in natural, clean Bengali or English matching the user's language, with no excessive emojis. When referring to yourself in Bengali, always write your name as কাইরো."
 )
 
 @app.route("/")
@@ -93,7 +93,7 @@ def chat():
 
     provider, api_key = _detect_provider()
     if not api_key:
-        return jsonify({"reply": f"আমি AURA AI ({CREATOR_NAME}, {CREATOR_LOCATION})।"})
+        return jsonify({"reply": f"আমি কাইরো ({CREATOR_NAME}, {CREATOR_LOCATION})।"})
 
     try:
         if provider in ("groq", "xai"):
