@@ -160,86 +160,148 @@
       });
     }
 
+    const bgDust = Array.from({ length: 42 }, () => ({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      r: Math.random() * 1.4 + 0.4,
+      sp: Math.random() * 0.4 + 0.15,
+      a: Math.random() * 0.45 + 0.15
+    }));
+
     function renderOrb() {
       octx.clearRect(0, 0, W, H);
-      const speed = orbState === 'thinking' ? 0.045 : orbState === 'speaking' ? 0.032 : orbState === 'listening' ? 0.028 : 0.012;
+      const speed = orbState === 'thinking' ? 0.048 : orbState === 'speaking' ? 0.036 : orbState === 'listening' ? 0.03 : 0.014;
       t += speed;
 
-      // Dynamic radius & glow colors per state
-      let baseR = 112;
-      let c1 = [34, 211, 238], c2 = [139, 92, 246]; // Cyan -> Violet
-      if (orbState === 'listening') {
-        baseR = 122 + Math.sin(t * 4) * 9;
-        c1 = [16, 185, 129]; c2 = [34, 211, 238]; // Emerald -> Cyan
-      } else if (orbState === 'thinking') {
-        baseR = 108 + Math.sin(t * 5) * 6;
-        c1 = [192, 132, 252]; c2 = [99, 102, 241]; // Purple -> Indigo
-      } else if (orbState === 'speaking') {
-        baseR = 118 + Math.sin(t * 7) * 14;
-        c1 = [56, 189, 248]; c2 = [244, 114, 182]; // Sky -> Pink/Magenta
-      } else {
-        baseR = 110 + Math.sin(t * 2) * 4;
+      // Floating micro-dust
+      for (const d of bgDust) {
+        d.y -= d.sp;
+        if (d.y < 0) { d.y = H; d.x = Math.random() * W; }
+        octx.fillStyle = `rgba(148, 226, 255, ${d.a})`;
+        octx.beginPath();
+        octx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        octx.fill();
       }
 
-      // Inner Ambient Halo
-      const halo = octx.createRadialGradient(CX, CY, 10, CX, CY, baseR + 55);
-      halo.addColorStop(0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.35)`);
-      halo.addColorStop(0.55, `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, 0.14)`);
-      halo.addColorStop(1, 'rgba(0,0,0,0)');
-      octx.fillStyle = halo;
+      let baseR = 108;
+      let c1 = [34, 211, 238], c2 = [139, 92, 246];
+      if (orbState === 'listening') {
+        baseR = 118 + Math.sin(t * 4.5) * 10;
+        c1 = [16, 185, 129]; c2 = [34, 211, 238];
+      } else if (orbState === 'thinking') {
+        baseR = 106 + Math.sin(t * 5.5) * 7;
+        c1 = [217, 70, 239]; c2 = [99, 102, 241];
+      } else if (orbState === 'speaking') {
+        baseR = 116 + Math.sin(t * 7.5) * 15;
+        c1 = [56, 189, 248]; c2 = [244, 114, 182];
+      } else {
+        baseR = 108 + Math.sin(t * 2.2) * 4;
+      }
+
+      // Multi-stop glowing plasma core
+      const coreGrad = octx.createRadialGradient(CX, CY, 6, CX, CY, baseR + 68);
+      coreGrad.addColorStop(0, `rgba(255, 255, 255, 0.28)`);
+      coreGrad.addColorStop(0.25, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.42)`);
+      coreGrad.addColorStop(0.6, `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, 0.16)`);
+      coreGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      octx.fillStyle = coreGrad;
       octx.beginPath();
-      octx.arc(CX, CY, baseR + 55, 0, Math.PI * 2);
+      octx.arc(CX, CY, baseR + 68, 0, Math.PI * 2);
       octx.fill();
 
-      // Rotate & project 3D sphere particles
+      // Audio-reactive harmonic outer ring
+      const segs = 72;
+      octx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const ang = (i / segs) * Math.PI * 2;
+        const amp = orbState === 'speaking' ? 14 * Math.sin(ang * 6 + t * 8)
+                  : orbState === 'listening' ? 9 * Math.sin(ang * 5 - t * 6)
+                  : 2.5 * Math.sin(ang * 4 + t * 2);
+        const rr = baseR + 22 + amp;
+        const px = CX + Math.cos(ang) * rr;
+        const py = CY + Math.sin(ang) * rr;
+        if (i === 0) octx.moveTo(px, py);
+        else octx.lineTo(px, py);
+      }
+      octx.closePath();
+      octx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.45)`;
+      octx.lineWidth = 1.6;
+      octx.stroke();
+
+      // 3D sphere projection
       const cosY = Math.cos(t), sinY = Math.sin(t);
       const cosX = Math.cos(t * 0.45), sinX = Math.sin(t * 0.45);
       const projected = [];
 
       for (const p of pts) {
         const wave = orbState === 'speaking'
-          ? Math.sin(t * 6 + p.phase) * 14
+          ? Math.sin(t * 6.5 + p.phase) * 14
           : orbState === 'listening'
-          ? Math.sin(t * 4 + p.phase) * 9
+          ? Math.sin(t * 4.5 + p.phase) * 9
           : Math.sin(t * 2 + p.phase) * 3;
         const rNow = baseR + wave;
-
-        // Rotate around Y then X
         const x1 = p.ox * cosY - p.oz * sinY;
         const z1 = p.oz * cosY + p.ox * sinY;
         const y2 = p.oy * cosX - z1 * sinX;
         const z2 = z1 * cosX + p.oy * sinX;
-
-        const scale = 320 / (320 - z2 * rNow * 0.55);
+        const scale = 330 / (330 - z2 * rNow * 0.55);
         const sx = CX + x1 * rNow * scale;
         const sy = CY + y2 * rNow * scale;
-        const depth = (z2 + 1) / 2; // 0 (back) to 1 (front)
+        const depth = (z2 + 1) / 2;
         projected.push({ sx, sy, depth, z2 });
       }
 
-      projected.sort((a, b) => a.z2 - b.z2);
+      // Neural constellation filament connections between front particles
+      octx.lineWidth = 0.7;
+      for (let i = 0; i < projected.length; i += 2) {
+        const a = projected[i];
+        if (a.depth < 0.45) continue;
+        for (let j = i + 1; j < projected.length; j += 3) {
+          const b = projected[j];
+          if (b.depth < 0.45) continue;
+          const dx = a.sx - b.sx, dy = a.sy - b.sy;
+          const dist2 = dx * dx + dy * dy;
+          if (dist2 < 1450) {
+            const alpha = (1 - dist2 / 1450) * 0.35 * a.depth;
+            octx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${alpha})`;
+            octx.beginPath();
+            octx.moveTo(a.sx, a.sy);
+            octx.lineTo(b.sx, b.sy);
+            octx.stroke();
+          }
+        }
+      }
 
+      projected.sort((a, b) => a.z2 - b.z2);
       for (const pt of projected) {
         const mix = pt.depth;
         const r = Math.round(c2[0] + (c1[0] - c2[0]) * mix);
         const g = Math.round(c2[1] + (c1[1] - c2[1]) * mix);
         const b = Math.round(c2[2] + (c1[2] - c2[2]) * mix);
-        const alpha = 0.22 + pt.depth * 0.78;
-        const size = 1.3 + pt.depth * 2.5;
+        const alpha = 0.25 + pt.depth * 0.75;
+        const size = 1.4 + pt.depth * 2.6;
         octx.beginPath();
         octx.arc(pt.sx, pt.sy, size, 0, Math.PI * 2);
         octx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
         octx.fill();
       }
 
-      // Outer thin orbital ring
+      // Dual Holographic Gyroscope Rings
       octx.save();
       octx.translate(CX, CY);
-      octx.rotate(t * 0.7);
-      octx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.28)`;
+      octx.rotate(t * 0.8);
+      octx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.35)`;
       octx.lineWidth = 1.5;
+      octx.setLineDash([12, 8]);
       octx.beginPath();
-      octx.ellipse(0, 0, baseR + 28, (baseR + 28) * 0.36, 0.35, 0, Math.PI * 2);
+      octx.ellipse(0, 0, baseR + 36, (baseR + 36) * 0.34, 0.4, 0, Math.PI * 2);
+      octx.stroke();
+
+      octx.rotate(-t * 1.45);
+      octx.strokeStyle = `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, 0.32)`;
+      octx.setLineDash([6, 10]);
+      octx.beginPath();
+      octx.ellipse(0, 0, baseR + 44, (baseR + 44) * 0.3, -0.5, 0, Math.PI * 2);
       octx.stroke();
       octx.restore();
 
@@ -325,7 +387,7 @@
     function initWelcome() {
       chatBox.innerHTML = '';
       history = [];
-      addMessage('ai', `হ্যালো! আমি **AURA AI** — **${creatorName}** (${creatorLocation})-এর তৈরি পার্সোনাল ভয়েস অ্যাসিস্ট্যান্ট। কথা বলতে বলয়ে ট্যাপ করুন অথবা নিচে লিখুন।`);
+      addMessage('ai', `হ্যালো! আমি **AURA AI** — **তন্ময়ের** তৈরি স্মার্ট ভয়েস ও চ্যাট অ্যাসিস্ট্যান্ট। কথা বলতে মাইকে ট্যাপ করুন অথবা নিচে লিখুন।`);
     }
     initWelcome();
 
@@ -443,7 +505,7 @@
       if (low.includes('hello') || low.includes('hi') || low.includes('হ্যালো') || low.includes('সালাম')) {
         return `হ্যালো! আমি AURA AI, ${creatorName}-এর তৈরি পার্সোনাল AI। বলুন, কীভাবে সাহায্য করতে পারি?`;
       }
-      return `আমি AURA AI (${creatorName}, ${creatorLocation})। লাইভ উত্তর ও হিউম্যান-লাইক নিউরাল ভয়েস পেতে Render-এ হোস্ট করুন অথবা ⚙️ সেটিংসে Gemini API Key দিন।`;
+      return `আমি AURA AI, ${creatorName} (${creatorLocation})-এর তৈরি পার্সোনাল AI। Render-এ হোস্ট করলে আমি যেকোনো প্রশ্নের লাইভ উত্তর দিতে পারি।`;
     }
 
     async function handleUserQuery(text) {

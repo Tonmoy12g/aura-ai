@@ -12,15 +12,18 @@ app = Flask(__name__)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROK_API_KEY = (os.getenv("GROK_API_KEY") or os.getenv("XAI_API_KEY") or "").strip()
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "").strip()
+ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "j5PhP1QJv2DvlhRv3mEv").strip()
 CREATOR_NAME = os.getenv("CREATOR_NAME", "Tonmoy (তন্ময়)").strip()
 CREATOR_LOCATION = os.getenv("CREATOR_LOCATION", "Khulna, Bangladesh (খুলনা, বাংলাদেশ)").strip()
 
 SYSTEM_PROMPT = (
-    f"You are AURA AI, a smart, friendly, futuristic personal voice & chat AI assistant. "
-    f"You were created by {CREATOR_NAME} from {CREATOR_LOCATION}. "
-    f"If anyone asks who created you, who made you, who owns you, or about your developer, "
-    f"always proudly say that you were created by {CREATOR_NAME} from {CREATOR_LOCATION}. "
-    f"Reply naturally in the user's language (Bengali or English). Keep answers clear, natural, and voice-friendly."
+    f"You are AURA AI, created by {CREATOR_NAME} from {CREATOR_LOCATION}. "
+    f"STRICT RULES:\n"
+    f"1. Give SHORT, DIRECT, and ACCURATE answers (maximum 1 to 3 sentences) unless the user explicitly asks for a long explanation.\n"
+    f"2. NEVER add unnecessary extra talk, filler, or unrequested details.\n"
+    f"3. If asked who created you or who owns you, proudly say {CREATOR_NAME} from {CREATOR_LOCATION}.\n"
+    f"4. Reply in natural, clean Bengali or English matching the user's language, with no excessive emojis."
 )
 
 @app.route("/")
@@ -47,8 +50,8 @@ def _detect_provider():
         return "xai", raw_key
     return "gemini", raw_key
 
-def _discover_openai_compat_models(base_url: str, api_key: str, defaults: list) -> list:
-    """Query /models on Groq or xAI to get live accessible models, falling back to defaults."""
+def _pick_best_models(base_url: str, api_key: str, preferred: list) -> list:
+    """Return accessible models prioritized strictly in preferred order."""
     try:
         r = requests.get(
             f"{base_url}/models",
@@ -56,21 +59,24 @@ def _discover_openai_compat_models(base_url: str, api_key: str, defaults: list) 
             timeout=10,
         )
         if r.status_code == 200:
-            ids = [
+            available = {
                 m["id"] for m in r.json().get("data", [])
                 if isinstance(m, dict) and m.get("id")
-                and not any(bad in m["id"].lower() for bad in ("whisper", "guard", "tts", "embed", "vision-preview"))
+            }
+            ordered = [m for m in preferred if m in available]
+            if ordered:
+                return ordered
+            # Fallback only to chat-capable models, avoiding tiny/guard/audio models
+            fallback = [
+                mid for mid in available
+                if any(k in mid.lower() for k in ("llama-3.3", "llama-4", "llama-3.1", "grok-3", "grok-2", "qwen", "gemma2"))
+                and not any(bad in mid.lower() for bad in ("guard", "whisper", "tts", "prompt"))
             ]
-            # Prefer llama-3.3 / llama-3.1 / grok-3 / grok-2 / mixtral / gemma
-            ids.sort(key=lambda x: (
-                0 if any(k in x.lower() for k in ("llama-3.3", "grok-3", "grok-2", "llama-3.1-8b")) else 1,
-                x
-            ))
-            if ids:
-                return ids[:5]
+            if fallback:
+                return sorted(fallback)[:3]
     except Exception as ex:
         print("MODEL_DISCOVER_ERR:", repr(ex), flush=True)
-    return defaults
+    return preferred
 
 @app.route("/api/chat", methods=["POST"])
 def chat():
@@ -82,40 +88,50 @@ def chat():
 
     provider, api_key = _detect_provider()
     if not api_key:
-        return jsonify({"reply": f"আমি AURA AI ({CREATOR_NAME}, {CREATOR_LOCATION})। Render-এ GROQ_API_KEY বা GEMINI_API_KEY সেট করলে লাইভ উত্তর চালু হবে!"})
+        return jsonify({"reply": f"আমি AURA AI ({CREATOR_NAME}, {CREATOR_LOCATION})।"})
 
     try:
         if provider in ("groq", "xai"):
             base_url = "https://api.groq.com/openai/v1" if provider == "groq" else "https://api.x.ai/v1"
-            defaults = (
-                ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "gemma2-9b-it"]
+            preferred = (
+                [
+                    "llama-3.3-70b-versatile",
+                    "meta-llama/llama-4-scout-17b-16e-instruct",
+                    "llama-3.1-8b-instant",
+                ]
                 if provider == "groq"
                 else ["grok-3-mini", "grok-3-latest", "grok-2-latest"]
             )
-            models = _discover_openai_compat_models(base_url, api_key, defaults)
+            models = _pick_best_models(base_url, api_key, preferred)
             messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-            for item in history[-8:]:
+            for item in history[-6:]:
                 role = "assistant" if item.get("role") == "assistant" else "user"
                 txt = (item.get("content") or "").strip()
                 if txt:
                     messages.append({"role": role, "content": txt})
             if messages[-1]["content"] != user_msg:
                 messages.append({"role": "user", "content": user_msg})
+
             for model in models:
                 r = requests.post(
                     f"{base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json={"model": model, "messages": messages, "temperature": 0.7},
+                    json={
+                        "model": model,
+                        "messages": messages,
+                        "temperature": 0.4,
+                        "max_tokens": 220,
+                    },
                     timeout=25,
                 )
                 if r.status_code == 200:
-                    reply = r.json()["choices"][0]["message"]["content"]
+                    reply = r.json()["choices"][0]["message"]["content"].strip()
                     return jsonify({"reply": reply})
                 print(f"AI_ERR: {provider}/{model} -> {r.status_code}: {r.text[:200]}", flush=True)
-            return jsonify({"reply": "দুঃখিত, API Key বা মডেল সেটিংসে সমস্যা হচ্ছে—Render Logs চেক করুন।"})
+            return jsonify({"reply": "দুঃখিত, এই মুহূর্তে উত্তর দেওয়া যাচ্ছে না।"})
 
         contents = []
-        for item in history[-8:]:
+        for item in history[-6:]:
             role = "model" if item.get("role") == "assistant" else "user"
             txt = (item.get("content") or "").strip()
             if txt:
@@ -127,14 +143,15 @@ def chat():
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{g_model}:generateContent?key={api_key}"
             payload = {
                 "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-                "contents": contents
+                "contents": contents,
+                "generationConfig": {"temperature": 0.4, "maxOutputTokens": 220},
             }
             r = requests.post(url, json=payload, timeout=25)
             if r.status_code == 200:
-                reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                reply = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
                 return jsonify({"reply": reply})
             print(f"AI_ERR: gemini/{g_model} -> {r.status_code}: {r.text[:200]}", flush=True)
-        return jsonify({"reply": "দুঃখিত, API Key বা মডেল সেটিংসে সমস্যা হচ্ছে—Render Logs চেক করুন।"})
+        return jsonify({"reply": "দুঃখিত, এই মুহূর্তে উত্তর দেওয়া যাচ্ছে না।"})
     except Exception as ex:
         print("AI_EXCEPTION:", repr(ex), flush=True)
         return jsonify({"reply": "দুঃখিত, নেটওয়ার্ক সমস্যার কারণে উত্তর আনা যায়নি।"})
@@ -150,10 +167,28 @@ async def _synthesize_edge_tts(text: str, voice_name: str) -> bytes:
 @app.route("/api/tts", methods=["POST"])
 def tts():
     data = request.get_json(silent=True) or {}
-    text = (data.get("text") or "").strip()[:1200]
+    raw_text = (data.get("text") or "").strip()[:800]
     gender = (data.get("gender") or "female").strip().lower()
+    # Strip emojis and markdown symbols for cleaner voice output
+    text = re.sub(r"[\*\_`#]+", "", raw_text).strip()
     if not text:
         return jsonify({"error": "Empty text"}), 400
+
+    # 1. Studio-quality Human Voice via ElevenLabs (if ELEVENLABS_API_KEY is set on Render)
+    if ELEVENLABS_API_KEY:
+        try:
+            el_url = f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVENLABS_VOICE_ID}"
+            el_res = requests.post(
+                el_url,
+                headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
+                json={"text": text, "model_id": "eleven_multilingual_v2"},
+                timeout=20,
+            )
+            if el_res.status_code == 200:
+                return send_file(io.BytesIO(el_res.content), mimetype="audio/mpeg")
+            print("ELEVENLABS_ERR:", el_res.status_code, el_res.text[:150], flush=True)
+        except Exception as ex:
+            print("ELEVENLABS_EXC:", repr(ex), flush=True)
 
     has_bangla = bool(re.search(r"[\u0980-\u09FF]", text))
     edge_voice = (
@@ -162,14 +197,15 @@ def tts():
         else ("en-US-GuyNeural" if gender == "male" else "en-US-JennyNeural")
     )
 
+    # 2. Edge-TTS Neural Voice
     try:
         audio_bytes = asyncio.run(_synthesize_edge_tts(text, edge_voice))
         if audio_bytes:
             return send_file(io.BytesIO(audio_bytes), mimetype="audio/mpeg")
-    except Exception as ex:
-        print("EDGE_TTS_FALLBACK:", repr(ex), flush=True)
+    except Exception:
+        pass
 
-    # Reliable HTTPS fallback via gTTS (works cleanly on Render IPs without WebSocket 403)
+    # 3. Fallback gTTS
     try:
         tts_obj = gTTS(text=text, lang=("bn" if has_bangla else "en"), slow=False)
         buf = io.BytesIO()
