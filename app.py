@@ -1,0 +1,95 @@
+import asyncio
+import io
+import os
+import re
+import requests
+import edge_tts
+from flask import Flask, render_template, request, jsonify, send_file
+
+app = Flask(__name__)
+
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+CREATOR_NAME = os.getenv("CREATOR_NAME", "Tonmoy (তন্ময়)").strip()
+CREATOR_LOCATION = os.getenv("CREATOR_LOCATION", "Khulna, Bangladesh (খুলনা, বাংলাদেশ)").strip()
+
+SYSTEM_PROMPT = (
+    f"You are AURA AI, a smart, friendly, futuristic personal voice & chat AI assistant. "
+    f"You were created by {CREATOR_NAME} from {CREATOR_LOCATION}. "
+    f"If anyone asks who created you, who made you, who owns you, or about your developer, "
+    f"always proudly say that you were created by {CREATOR_NAME} from {CREATOR_LOCATION}. "
+    f"Reply naturally in the user's language (Bengali or English). Keep answers clear, natural, and voice-friendly."
+)
+
+@app.route("/")
+def home():
+    return render_template("index.html")
+
+@app.route("/health")
+def health():
+    return "OK", 200
+
+@app.route("/api/chat", methods=["POST"])
+def chat():
+    data = request.get_json(silent=True) or {}
+    user_msg = (data.get("message") or "").strip()
+    history = data.get("history") or []
+    if not user_msg:
+        return jsonify({"error": "Empty message"}), 400
+    if not GEMINI_API_KEY:
+        return jsonify({"reply": f"আমি AURA AI ({CREATOR_NAME}, {CREATOR_LOCATION})। Render-এ GEMINI_API_KEY সেট করলে লাইভ উত্তর চালু হবে!"})
+
+    contents = []
+    for item in history[-8:]:
+        role = "model" if item.get("role") == "assistant" else "user"
+        txt = (item.get("content") or "").strip()
+        if txt:
+            contents.append({"role": role, "parts": [{"text": txt}]})
+    if not contents or contents[-1]["parts"][0]["text"] != user_msg:
+        contents.append({"role": "user", "parts": [{"text": user_msg}]})
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    payload = {
+        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": contents
+    }
+    try:
+        r = requests.post(url, json=payload, timeout=25)
+        if r.status_code != 200:
+            return jsonify({"reply": "দুঃখিত, এই মুহূর্তে AI সার্ভারে সংযোগ পেতে সমস্যা হচ্ছে।"})
+        resp_json = r.json()
+        reply = resp_json["candidates"][0]["content"]["parts"][0]["text"]
+        return jsonify({"reply": reply})
+    except Exception:
+        return jsonify({"reply": "দুঃখিত, নেটওয়ার্ক সমস্যার কারণে উত্তর আনা যায়নি।"})
+
+async def _synthesize_neural_tts(text: str, voice_name: str) -> bytes:
+    communicate = edge_tts.Communicate(text, voice_name)
+    buf = io.BytesIO()
+    async for chunk in communicate.stream():
+        if chunk["type"] == "audio":
+            buf.write(chunk["data"])
+    return buf.getvalue()
+
+@app.route("/api/tts", methods=["POST"])
+def tts():
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()[:1200]
+    gender = (data.get("gender") or "female").strip().lower()
+    if not text:
+        return jsonify({"error": "Empty text"}), 400
+
+    has_bangla = bool(re.search(r"[\u0980-\u09FF]", text))
+    if has_bangla:
+        voice = "bn-BD-PradeepNeural" if gender == "male" else "bn-BD-NabanitaNeural"
+    else:
+        voice = "en-US-GuyNeural" if gender == "male" else "en-US-JennyNeural"
+
+    try:
+        audio_bytes = asyncio.run(_synthesize_neural_tts(text, voice))
+        return send_file(io.BytesIO(audio_bytes), mimetype="audio/mpeg")
+    except Exception:
+        return jsonify({"error": "TTS failed"}), 500
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)

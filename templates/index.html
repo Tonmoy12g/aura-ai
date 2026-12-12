@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AURA AI</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #02040a;
+      color: #f1f5f9;
+      font-family: 'Inter', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+      overflow-x: hidden;
+    }
+    .cosmic-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse 75% 55% at 50% 18%, rgba(56, 189, 248, 0.14), transparent 70%),
+        radial-gradient(ellipse 65% 50% at 80% 80%, rgba(139, 92, 246, 0.14), transparent 70%),
+        radial-gradient(ellipse 60% 45% at 15% 85%, rgba(16, 185, 129, 0.09), transparent 70%),
+        #02040a;
+    }
+    .glass {
+      background: rgba(10, 15, 30, 0.65);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    .pill-btn {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      backdrop-filter: blur(12px);
+      transition: all 0.22s ease;
+    }
+    .pill-btn:hover {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(30, 41, 59, 0.85);
+      transform: translateY(-1px);
+    }
+    #orbCanvas {
+      width: 240px;
+      height: 240px;
+      cursor: pointer;
+      filter: drop-shadow(0 0 28px rgba(34, 211, 238, 0.35));
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #orbCanvas:hover { transform: scale(1.03); }
+    #orbCanvas:active { transform: scale(0.96); }
+    @keyframes msgFade {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .msg-item { animation: msgFade 0.25s ease forwards; }
+    .chat-scroll::-webkit-scrollbar { width: 5px; }
+    .chat-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.22);
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <div class="cosmic-bg"></div>
+
+  <!-- Minimal Sleek Header -->
+  <header class="relative z-10 w-full max-w-4xl mx-auto px-4 pt-4 pb-2 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-cyan-400 via-blue-500 to-violet-500 flex items-center justify-center shadow-lg shadow-cyan-500/30">
+        <span class="text-white font-bold text-sm">A</span>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="font-bold tracking-wider text-sm sm:text-base bg-gradient-to-r from-white via-cyan-200 to-violet-300 bg-clip-text text-transparent">AURA AI</span>
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        </div>
+        <p id="headerCreator" class="text-[11px] text-slate-400 leading-none">By Tonmoy • Khulna, Bangladesh</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 sm:gap-2">
+      <button id="langToggle" type="button" class="pill-btn px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium text-cyan-200">
+        🌐 বাংলা
+      </button>
+      <button id="voiceToggle" type="button" class="pill-btn px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium text-emerald-300">
+        🔊 ON
+      </button>
+      <button id="clearChatBtn" type="button" class="pill-btn px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium text-slate-300">
+        ↺ New
+      </button>
+      <button id="settingsBtn" type="button" class="pill-btn px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium text-slate-300">
+        ⚙️
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Centered AI Stage -->
+  <main class="relative z-10 flex-1 w-full max-w-4xl mx-auto px-4 pb-4 flex flex-col justify-between gap-3">
+    <!-- 3D Particle Voice Orb -->
+    <section class="flex flex-col items-center justify-center pt-1 pb-1">
+      <canvas id="orbCanvas" width="480" height="480" title="ট্যাপ করে কথা বলুন"></canvas>
+      <p id="orbStatus" class="text-xs sm:text-sm font-medium text-cyan-200/90 tracking-wide -mt-2">ট্যাপ করে কথা বলুন</p>
+    </section>
+
+    <!-- Sleek Chat Stream -->
+    <section class="glass rounded-3xl flex-1 flex flex-col overflow-hidden min-h-[260px] max-h-[46vh]">
+      <div id="chatBox" class="flex-1 p-4 sm:p-5 overflow-y-auto chat-scroll space-y-3.5"></div>
+
+      <!-- Floating Input Bar -->
+      <form id="chatForm" class="p-2.5 sm:p-3 border-t border-white/5 bg-black/30 flex items-center gap-2">
+        <button id="micBtn" type="button" class="shrink-0 w-10 h-10 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-300 hover:bg-cyan-500/25 transition flex items-center justify-center text-base" title="ভয়েসে কথা বলুন">
+          🎙️
+        </button>
+        <input
+          id="msgInput"
+          type="text"
+          autocomplete="off"
+          placeholder="AURA AI-কে কিছু জিজ্ঞেস করুন..."
+          class="flex-1 min-w-0 bg-transparent px-3 py-2 text-sm text-slate-100 placeholder-slate-500 outline-none"
+        />
+        <button id="sendBtn" type="submit" class="shrink-0 px-4 h-10 rounded-full bg-gradient-to-r from-cyan-500 to-violet-600 hover:brightness-110 text-white font-semibold text-xs sm:text-sm shadow-lg shadow-cyan-500/20 transition">
+          পাঠান
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-md p-4">
+    <div class="glass rounded-3xl max-w-md w-full p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-bold text-cyan-200">⚙️ AURA AI সেটিংস</h2>
+        <button id="closeSettingsBtn" type="button" class="text-slate-400 hover:text-white">✖</button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <div>
+          <label class="block text-slate-300 mb-1">নির্মাতার নাম</label>
+          <input id="cfgCreator" type="text" class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-400" value="Tonmoy (তন্ময়)" />
+        </div>
+        <div>
+          <label class="block text-slate-300 mb-1">ঠিকানা / শহর</label>
+          <input id="cfgLocation" type="text" class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-400" value="Khulna, Bangladesh (খুলনা, বাংলাদেশ)" />
+        </div>
+        <div>
+          <label class="block text-slate-300 mb-1">ভয়েস স্টাইল</label>
+          <select id="cfgVoiceGender" class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-400">
+            <option value="female">Natural Female (Nabanita / Jenny)</option>
+            <option value="male">Natural Male (Pradeep / Guy)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-slate-300 mb-1">Gemini API Key (ঐচ্ছিক — Render ছাড়া চালাতে)</label>
+          <input id="cfgApiKey" type="password" placeholder="AIza..." class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-400" />
+        </div>
+      </div>
+      <div class="flex justify-end pt-1">
+        <button id="saveSettingsBtn" type="button" class="px-5 py-2 rounded-full bg-gradient-to-r from-cyan-500 to-violet-600 text-white text-xs font-semibold">
+          সেভ করুন
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-full bg-slate-900/95 border border-cyan-400/40 text-cyan-200 text-xs shadow-xl"></div>
+
+  <script>
+    // --- 3D Neural Particle Orb Animation ---
+    const orbCanvas = document.getElementById('orbCanvas');
+    const octx = orbCanvas.getContext('2d');
+    const W = orbCanvas.width, H = orbCanvas.height;
+    const CX = W / 2, CY = H / 2;
+
+    let orbState = 'idle'; // idle | listening | thinking | speaking
+    let t = 0;
+
+    // Generate 220 points on a Fibonacci sphere
+    const N = 220;
+    const pts = [];
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < N; i++) {
+      const y = 1 - (i / (N - 1)) * 2;
+      const r = Math.sqrt(1 - y * y);
+      const theta = goldenAngle * i;
+      pts.push({
+        ox: Math.cos(theta) * r,
+        oy: y,
+        oz: Math.sin(theta) * r,
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+
+    function renderOrb() {
+      octx.clearRect(0, 0, W, H);
+      const speed = orbState === 'thinking' ? 0.045 : orbState === 'speaking' ? 0.032 : orbState === 'listening' ? 0.028 : 0.012;
+      t += speed;
+
+      // Dynamic radius & glow colors per state
+      let baseR = 112;
+      let c1 = [34, 211, 238], c2 = [139, 92, 246]; // Cyan -> Violet
+      if (orbState === 'listening') {
+        baseR = 122 + Math.sin(t * 4) * 9;
+        c1 = [16, 185, 129]; c2 = [34, 211, 238]; // Emerald -> Cyan
+      } else if (orbState === 'thinking') {
+        baseR = 108 + Math.sin(t * 5) * 6;
+        c1 = [192, 132, 252]; c2 = [99, 102, 241]; // Purple -> Indigo
+      } else if (orbState === 'speaking') {
+        baseR = 118 + Math.sin(t * 7) * 14;
+        c1 = [56, 189, 248]; c2 = [244, 114, 182]; // Sky -> Pink/Magenta
+      } else {
+        baseR = 110 + Math.sin(t * 2) * 4;
+      }
+
+      // Inner Ambient Halo
+      const halo = octx.createRadialGradient(CX, CY, 10, CX, CY, baseR + 55);
+      halo.addColorStop(0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.35)`);
+      halo.addColorStop(0.55, `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, 0.14)`);
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      octx.fillStyle = halo;
+      octx.beginPath();
+      octx.arc(CX, CY, baseR + 55, 0, Math.PI * 2);
+      octx.fill();
+
+      // Rotate & project 3D sphere particles
+      const cosY = Math.cos(t), sinY = Math.sin(t);
+      const cosX = Math.cos(t * 0.45), sinX = Math.sin(t * 0.45);
+      const projected = [];
+
+      for (const p of pts) {
+        const wave = orbState === 'speaking'
+          ? Math.sin(t * 6 + p.phase) * 14
+          : orbState === 'listening'
+          ? Math.sin(t * 4 + p.phase) * 9
+          : Math.sin(t * 2 + p.phase) * 3;
+        const rNow = baseR + wave;
+
+        // Rotate around Y then X
+        const x1 = p.ox * cosY - p.oz * sinY;
+        const z1 = p.oz * cosY + p.ox * sinY;
+        const y2 = p.oy * cosX - z1 * sinX;
+        const z2 = z1 * cosX + p.oy * sinX;
+
+        const scale = 320 / (320 - z2 * rNow * 0.55);
+        const sx = CX + x1 * rNow * scale;
+        const sy = CY + y2 * rNow * scale;
+        const depth = (z2 + 1) / 2; // 0 (back) to 1 (front)
+        projected.push({ sx, sy, depth, z2 });
+      }
+
+      projected.sort((a, b) => a.z2 - b.z2);
+
+      for (const pt of projected) {
+        const mix = pt.depth;
+        const r = Math.round(c2[0] + (c1[0] - c2[0]) * mix);
+        const g = Math.round(c2[1] + (c1[1] - c2[1]) * mix);
+        const b = Math.round(c2[2] + (c1[2] - c2[2]) * mix);
+        const alpha = 0.22 + pt.depth * 0.78;
+        const size = 1.3 + pt.depth * 2.5;
+        octx.beginPath();
+        octx.arc(pt.sx, pt.sy, size, 0, Math.PI * 2);
+        octx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
+        octx.fill();
+      }
+
+      // Outer thin orbital ring
+      octx.save();
+      octx.translate(CX, CY);
+      octx.rotate(t * 0.7);
+      octx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.28)`;
+      octx.lineWidth = 1.5;
+      octx.beginPath();
+      octx.ellipse(0, 0, baseR + 28, (baseR + 28) * 0.36, 0.35, 0, Math.PI * 2);
+      octx.stroke();
+      octx.restore();
+
+      requestAnimationFrame(renderOrb);
+    }
+    renderOrb();
+
+    // --- Subtle Web Audio Activation Chime ---
+    let audioCtx = null;
+    function playChime(freq = 540) {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.45, audioCtx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.06, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.16);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.17);
+      } catch (e) {}
+    }
+
+    // --- State & Elements ---
+    let lang = 'bn-BD';
+    let voiceEnabled = true;
+    let isListening = false;
+    let history = [];
+    let currentAudio = null;
+    let creatorName = 'Tonmoy (তন্ময়)';
+    let creatorLocation = 'Khulna, Bangladesh (খুলনা, বাংলাদেশ)';
+    let voiceGender = 'female';
+    let clientApiKey = '';
+
+    try {
+      creatorName = localStorage.getItem('aura_creator') || creatorName;
+      creatorLocation = localStorage.getItem('aura_location') || creatorLocation;
+      voiceGender = localStorage.getItem('aura_voice_gender') || voiceGender;
+      clientApiKey = localStorage.getItem('aura_api_key') || '';
+    } catch (e) {}
+
+    const orbStatus = document.getElementById('orbStatus');
+    const chatBox = document.getElementById('chatBox');
+    const chatForm = document.getElementById('chatForm');
+    const msgInput = document.getElementById('msgInput');
+    const micBtn = document.getElementById('micBtn');
+    const langToggle = document.getElementById('langToggle');
+    const voiceToggle = document.getElementById('voiceToggle');
+    const settingsBtn = document.getElementById('settingsBtn');
+    const settingsModal = document.getElementById('settingsModal');
+    const closeSettingsBtn = document.getElementById('closeSettingsBtn');
+    const saveSettingsBtn = document.getElementById('saveSettingsBtn');
+    const clearChatBtn = document.getElementById('clearChatBtn');
+    const headerCreator = document.getElementById('headerCreator');
+    const toast = document.getElementById('toast');
+
+    document.getElementById('cfgCreator').value = creatorName;
+    document.getElementById('cfgLocation').value = creatorLocation;
+    document.getElementById('cfgVoiceGender').value = voiceGender;
+    document.getElementById('cfgApiKey').value = clientApiKey;
+    headerCreator.textContent = `By ${creatorName.split(' ')[0]} • ${creatorLocation.split('(')[0].trim()}`;
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.remove('hidden');
+      setTimeout(() => toast.classList.add('hidden'), 2500);
+    }
+
+    function setOrbState(state, text) {
+      orbState = state;
+      orbStatus.textContent = text;
+    }
+
+    function addMessage(role, text) {
+      const wrap = document.createElement('div');
+      wrap.className = `msg-item flex ${role === 'user' ? 'justify-end' : 'justify-start'}`;
+      const bubble = document.createElement('div');
+      bubble.className = role === 'user'
+        ? 'max-w-[82%] rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm bg-gradient-to-r from-cyan-600/85 to-violet-600/85 text-white shadow-md whitespace-pre-wrap'
+        : 'max-w-[86%] rounded-2xl rounded-tl-sm px-4 py-2.5 text-sm bg-slate-900/80 border border-white/10 text-slate-100 shadow-md whitespace-pre-wrap leading-relaxed';
+      const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      bubble.innerHTML = esc.replace(/\*\*(.+?)\*\*/g, '<strong class="text-cyan-200 font-semibold">$1</strong>');
+      wrap.appendChild(bubble);
+      chatBox.appendChild(wrap);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function initWelcome() {
+      chatBox.innerHTML = '';
+      history = [];
+      addMessage('ai', `হ্যালো! আমি **AURA AI** — **${creatorName}** (${creatorLocation})-এর তৈরি পার্সোনাল ভয়েস অ্যাসিস্ট্যান্ট। কথা বলতে বলয়ে ট্যাপ করুন অথবা নিচে লিখুন।`);
+    }
+    initWelcome();
+
+    function stopSpeaking() {
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio = null;
+      }
+      try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+
+    // --- Neural Voice Output (/api/tts on Render, fallback to best browser voice) ---
+    async function speakText(text) {
+      if (!voiceEnabled) return;
+      stopSpeaking();
+      const clean = text.replace(/[*_`#]/g, '').trim();
+      if (!clean) return;
+      const hasBangla = /[\u0980-\u09FF]/.test(clean);
+
+      // Try Render Neural TTS (/api/tts powered by edge-tts) first
+      if (window.location.protocol.startsWith('http')) {
+        try {
+          setOrbState('speaking', hasBangla ? 'AURA AI বলছে...' : 'AURA AI speaking...');
+          const res = await fetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: clean, gender: voiceGender })
+          });
+          if (res.ok) {
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            currentAudio = new Audio(url);
+            currentAudio.onended = () => {
+              URL.revokeObjectURL(url);
+              setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+            };
+            currentAudio.onerror = () => setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+            await currentAudio.play();
+            return;
+          }
+        } catch (e) {}
+      }
+
+      // Browser fallback with best available natural voice
+      if ('speechSynthesis' in window) {
+        try {
+          const utter = new SpeechSynthesisUtterance(clean);
+          const voices = window.speechSynthesis.getVoices();
+          const targetLang = hasBangla ? 'bn' : 'en';
+          const preferred = voices.find(v => v.lang.toLowerCase().startsWith(targetLang) && /google|natural|online/i.test(v.name))
+            || voices.find(v => v.lang.toLowerCase().startsWith(targetLang));
+          if (preferred) utter.voice = preferred;
+          utter.lang = hasBangla ? 'bn-BD' : 'en-US';
+          utter.rate = 1.0;
+          utter.pitch = voiceGender === 'male' ? 0.92 : 1.05;
+          utter.onstart = () => setOrbState('speaking', hasBangla ? 'AURA AI বলছে...' : 'AURA AI speaking...');
+          utter.onend = () => setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+          utter.onerror = () => setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+          window.speechSynthesis.speak(utter);
+        } catch (e) {
+          setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+        }
+      }
+    }
+
+    // --- Speech Recognition (Voice Input) ---
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    if (SpeechRec) {
+      recognition = new SpeechRec();
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.onresult = (e) => {
+        const transcript = e.results[0][0].transcript;
+        isListening = false;
+        handleUserQuery(transcript);
+      };
+      recognition.onerror = () => {
+        isListening = false;
+        setOrbState('idle', 'ভয়েস বোঝা যায়নি, আবার ট্যাপ করুন');
+      };
+      recognition.onend = () => {
+        isListening = false;
+        if (orbState === 'listening') setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+      };
+    }
+
+    function toggleListening() {
+      if (!recognition) {
+        showToast('এই ব্রাউজারে মাইক নেই—নিচে টাইপ করুন।');
+        return;
+      }
+      if (isListening) {
+        recognition.stop();
+        isListening = false;
+        setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+      } else {
+        stopSpeaking();
+        playChime(520);
+        recognition.lang = lang;
+        recognition.start();
+        isListening = true;
+        setOrbState('listening', lang === 'bn-BD' ? 'শুনছি... এখন বলুন' : 'Listening...');
+      }
+    }
+
+    orbCanvas.addEventListener('click', toggleListening);
+    micBtn.addEventListener('click', toggleListening);
+
+    function localSmartReply(q) {
+      const low = q.toLowerCase();
+      if (low.includes('কে তৈরি') || low.includes('create') || low.includes('who made') || low.includes('মালিক') || low.includes('পরিচয়')) {
+        return `আমি AURA AI! আমাকে তৈরি করেছেন ${creatorName}, ${creatorLocation} থেকে।`;
+      }
+      if (low.includes('hello') || low.includes('hi') || low.includes('হ্যালো') || low.includes('সালাম')) {
+        return `হ্যালো! আমি AURA AI, ${creatorName}-এর তৈরি পার্সোনাল AI। বলুন, কীভাবে সাহায্য করতে পারি?`;
+      }
+      return `আমি AURA AI (${creatorName}, ${creatorLocation})। লাইভ উত্তর ও হিউম্যান-লাইক নিউরাল ভয়েস পেতে Render-এ হোস্ট করুন অথবা ⚙️ সেটিংসে Gemini API Key দিন।`;
+    }
+
+    async function handleUserQuery(text) {
+      const q = text.trim();
+      if (!q) return;
+      addMessage('user', q);
+      history.push({ role: 'user', content: q });
+      setOrbState('thinking', lang === 'bn-BD' ? 'ভাবছি...' : 'Thinking...');
+
+      let reply = null;
+
+      if (window.location.protocol.startsWith('http')) {
+        try {
+          const res = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: q, history: history.slice(-8) })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.reply) reply = data.reply;
+          }
+        } catch (e) {}
+      }
+
+      if (!reply && clientApiKey) {
+        try {
+          const sysPrompt = `You are AURA AI, a sleek, friendly personal voice & chat AI assistant created by ${creatorName} from ${creatorLocation}. Always proudly credit ${creatorName} from ${creatorLocation} if asked who created you. Reply concisely in the user's language (Bengali or English).`;
+          const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(clientApiKey)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              system_instruction: { parts: [{ text: sysPrompt }] },
+              contents: [{ role: 'user', parts: [{ text: q }] }]
+            })
+          });
+          if (gRes.ok) {
+            const gData = await gRes.json();
+            reply = gData?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+          }
+        } catch (e) {}
+      }
+
+      if (!reply) {
+        await new Promise(r => setTimeout(r, 420));
+        reply = localSmartReply(q);
+      }
+
+      history.push({ role: 'assistant', content: reply });
+      addMessage('ai', reply);
+      if (voiceEnabled) {
+        await speakText(reply);
+      } else {
+        setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+      }
+    }
+
+    chatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = msgInput.value;
+      msgInput.value = '';
+      handleUserQuery(val);
+    });
+
+    langToggle.addEventListener('click', () => {
+      lang = lang === 'bn-BD' ? 'en-US' : 'bn-BD';
+      langToggle.textContent = lang === 'bn-BD' ? '🌐 বাংলা' : '🌐 English';
+      showToast(lang === 'bn-BD' ? 'ভাষা: বাংলা' : 'Language: English');
+    });
+
+    voiceToggle.addEventListener('click', () => {
+      voiceEnabled = !voiceEnabled;
+      voiceToggle.textContent = voiceEnabled ? '🔊 ON' : '🔇 OFF';
+      if (!voiceEnabled) stopSpeaking();
+    });
+
+    clearChatBtn.addEventListener('click', () => {
+      stopSpeaking();
+      initWelcome();
+      showToast('নতুন চ্যাট শুরু হয়েছে');
+    });
+
+    settingsBtn.addEventListener('click', () => {
+      settingsModal.classList.remove('hidden');
+      settingsModal.classList.add('flex');
+    });
+    closeSettingsBtn.addEventListener('click', () => {
+      settingsModal.classList.add('hidden');
+      settingsModal.classList.remove('flex');
+    });
+    saveSettingsBtn.addEventListener('click', () => {
+      creatorName = document.getElementById('cfgCreator').value.trim() || 'Tonmoy (তন্ময়)';
+      creatorLocation = document.getElementById('cfgLocation').value.trim() || 'Khulna, Bangladesh';
+      voiceGender = document.getElementById('cfgVoiceGender').value;
+      clientApiKey = document.getElementById('cfgApiKey').value.trim();
+      try {
+        localStorage.setItem('aura_creator', creatorName);
+        localStorage.setItem('aura_location', creatorLocation);
+        localStorage.setItem('aura_voice_gender', voiceGender);
+        localStorage.setItem('aura_api_key', clientApiKey);
+      } catch (e) {}
+      headerCreator.textContent = `By ${creatorName.split(' ')[0]} • ${creatorLocation.split('(')[0].trim()}`;
+      settingsModal.classList.add('hidden');
+      settingsModal.classList.remove('flex');
+      initWelcome();
+      showToast('✅ সেভ হয়েছে');
+    });
+  </script>
+</body>
+</html>
