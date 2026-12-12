@@ -97,9 +97,6 @@
       <button id="clearChatBtn" type="button" class="pill-btn px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium text-slate-300">
         ↺ New
       </button>
-      <button id="settingsBtn" type="button" class="pill-btn px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium text-slate-300">
-        ⚙️
-      </button>
     </div>
   </header>
 
@@ -133,42 +130,6 @@
       </form>
     </section>
   </main>
-
-  <!-- Settings Modal -->
-  <div id="settingsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-md p-4">
-    <div class="glass rounded-3xl max-w-md w-full p-5 space-y-4">
-      <div class="flex items-center justify-between">
-        <h2 class="text-sm font-bold text-cyan-200">⚙️ AURA AI সেটিংস</h2>
-        <button id="closeSettingsBtn" type="button" class="text-slate-400 hover:text-white">✖</button>
-      </div>
-      <div class="space-y-3 text-xs">
-        <div>
-          <label class="block text-slate-300 mb-1">নির্মাতার নাম</label>
-          <input id="cfgCreator" type="text" class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-400" value="Tonmoy (তন্ময়)" />
-        </div>
-        <div>
-          <label class="block text-slate-300 mb-1">ঠিকানা / শহর</label>
-          <input id="cfgLocation" type="text" class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-400" value="Khulna, Bangladesh (খুলনা, বাংলাদেশ)" />
-        </div>
-        <div>
-          <label class="block text-slate-300 mb-1">ভয়েস স্টাইল</label>
-          <select id="cfgVoiceGender" class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-400">
-            <option value="female">Natural Female (Nabanita / Jenny)</option>
-            <option value="male">Natural Male (Pradeep / Guy)</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-slate-300 mb-1">Gemini API Key (ঐচ্ছিক — Render ছাড়া চালাতে)</label>
-          <input id="cfgApiKey" type="password" placeholder="AIza..." class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-400" />
-        </div>
-      </div>
-      <div class="flex justify-end pt-1">
-        <button id="saveSettingsBtn" type="button" class="px-5 py-2 rounded-full bg-gradient-to-r from-cyan-500 to-violet-600 text-white text-xs font-semibold">
-          সেভ করুন
-        </button>
-      </div>
-    </div>
-  </div>
 
   <!-- Toast -->
   <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-full bg-slate-900/95 border border-cyan-400/40 text-cyan-200 text-xs shadow-xl"></div>
@@ -330,18 +291,10 @@
     const micBtn = document.getElementById('micBtn');
     const langToggle = document.getElementById('langToggle');
     const voiceToggle = document.getElementById('voiceToggle');
-    const settingsBtn = document.getElementById('settingsBtn');
-    const settingsModal = document.getElementById('settingsModal');
-    const closeSettingsBtn = document.getElementById('closeSettingsBtn');
-    const saveSettingsBtn = document.getElementById('saveSettingsBtn');
     const clearChatBtn = document.getElementById('clearChatBtn');
     const headerCreator = document.getElementById('headerCreator');
     const toast = document.getElementById('toast');
 
-    document.getElementById('cfgCreator').value = creatorName;
-    document.getElementById('cfgLocation').value = creatorLocation;
-    document.getElementById('cfgVoiceGender').value = voiceGender;
-    document.getElementById('cfgApiKey').value = clientApiKey;
     headerCreator.textContent = `By ${creatorName.split(' ')[0]} • ${creatorLocation.split('(')[0].trim()}`;
 
     function showToast(msg) {
@@ -573,31 +526,6 @@
       showToast('নতুন চ্যাট শুরু হয়েছে');
     });
 
-    settingsBtn.addEventListener('click', () => {
-      settingsModal.classList.remove('hidden');
-      settingsModal.classList.add('flex');
-    });
-    closeSettingsBtn.addEventListener('click', () => {
-      settingsModal.classList.add('hidden');
-      settingsModal.classList.remove('flex');
-    });
-    saveSettingsBtn.addEventListener('click', () => {
-      creatorName = document.getElementById('cfgCreator').value.trim() || 'Tonmoy (তন্ময়)';
-      creatorLocation = document.getElementById('cfgLocation').value.trim() || 'Khulna, Bangladesh';
-      voiceGender = document.getElementById('cfgVoiceGender').value;
-      clientApiKey = document.getElementById('cfgApiKey').value.trim();
-      try {
-        localStorage.setItem('aura_creator', creatorName);
-        localStorage.setItem('aura_location', creatorLocation);
-        localStorage.setItem('aura_voice_gender', voiceGender);
-        localStorage.setItem('aura_api_key', clientApiKey);
-      } catch (e) {}
-      headerCreator.textContent = `By ${creatorName.split(' ')[0]} • ${creatorLocation.split('(')[0].trim()}`;
-      settingsModal.classList.add('hidden');
-      settingsModal.classList.remove('flex');
-      initWelcome();
-      showToast('✅ সেভ হয়েছে');
-    });
   </script>
 </body>
 </html>

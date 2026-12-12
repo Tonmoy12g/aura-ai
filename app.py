@@ -9,6 +9,8 @@ from flask import Flask, render_template, request, jsonify, send_file
 app = Flask(__name__)
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROK_API_KEY = (os.getenv("GROK_API_KEY") or os.getenv("XAI_API_KEY") or "").strip()
 CREATOR_NAME = os.getenv("CREATOR_NAME", "Tonmoy (তন্ময়)").strip()
 CREATOR_LOCATION = os.getenv("CREATOR_LOCATION", "Khulna, Bangladesh (খুলনা, বাংলাদেশ)").strip()
 
@@ -28,6 +30,17 @@ def home():
 def health():
     return "OK", 200
 
+def _detect_provider():
+    """Auto-detect Groq (gsk_), xAI Grok (xai-), or Gemini API key regardless of env var name."""
+    raw_key = GROQ_API_KEY or GROK_API_KEY or GEMINI_API_KEY
+    if not raw_key:
+        return None, None
+    if GROQ_API_KEY or raw_key.startswith("gsk_"):
+        return "groq", raw_key
+    if GROK_API_KEY or raw_key.startswith("xai-"):
+        return "xai", raw_key
+    return "gemini", raw_key
+
 @app.route("/api/chat", methods=["POST"])
 def chat():
     data = request.get_json(silent=True) or {}
@@ -35,29 +48,56 @@ def chat():
     history = data.get("history") or []
     if not user_msg:
         return jsonify({"error": "Empty message"}), 400
-    if not GEMINI_API_KEY:
-        return jsonify({"reply": f"আমি AURA AI ({CREATOR_NAME}, {CREATOR_LOCATION})। Render-এ GEMINI_API_KEY সেট করলে লাইভ উত্তর চালু হবে!"})
 
-    contents = []
-    for item in history[-8:]:
-        role = "model" if item.get("role") == "assistant" else "user"
-        txt = (item.get("content") or "").strip()
-        if txt:
-            contents.append({"role": role, "parts": [{"text": txt}]})
-    if not contents or contents[-1]["parts"][0]["text"] != user_msg:
-        contents.append({"role": "user", "parts": [{"text": user_msg}]})
+    provider, api_key = _detect_provider()
+    if not api_key:
+        return jsonify({"reply": f"আমি AURA AI ({CREATOR_NAME}, {CREATOR_LOCATION})। Render-এ GROQ_API_KEY বা GEMINI_API_KEY সেট করলে লাইভ উত্তর চালু হবে!"})
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    payload = {
-        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-        "contents": contents
-    }
     try:
+        if provider in ("groq", "xai"):
+            url = (
+                "https://api.groq.com/openai/v1/chat/completions"
+                if provider == "groq"
+                else "https://api.x.ai/v1/chat/completions"
+            )
+            model = "llama-3.3-70b-versatile" if provider == "groq" else "grok-2-latest"
+            messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+            for item in history[-8:]:
+                role = "assistant" if item.get("role") == "assistant" else "user"
+                txt = (item.get("content") or "").strip()
+                if txt:
+                    messages.append({"role": role, "content": txt})
+            if messages[-1]["content"] != user_msg:
+                messages.append({"role": "user", "content": user_msg})
+            r = requests.post(
+                url,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={"model": model, "messages": messages, "temperature": 0.7},
+                timeout=25,
+            )
+            if r.status_code != 200:
+                return jsonify({"reply": "দুঃখিত, এই মুহূর্তে AI সার্ভারে সংযোগ পেতে সমস্যা হচ্ছে।"})
+            reply = r.json()["choices"][0]["message"]["content"]
+            return jsonify({"reply": reply})
+
+        contents = []
+        for item in history[-8:]:
+            role = "model" if item.get("role") == "assistant" else "user"
+            txt = (item.get("content") or "").strip()
+            if txt:
+                contents.append({"role": role, "parts": [{"text": txt}]})
+        if not contents or contents[-1]["parts"][0]["text"] != user_msg:
+            contents.append({"role": "user", "parts": [{"text": user_msg}]})
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+        payload = {
+            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": contents
+        }
         r = requests.post(url, json=payload, timeout=25)
         if r.status_code != 200:
             return jsonify({"reply": "দুঃখিত, এই মুহূর্তে AI সার্ভারে সংযোগ পেতে সমস্যা হচ্ছে।"})
-        resp_json = r.json()
-        reply = resp_json["candidates"][0]["content"]["parts"][0]["text"]
+        reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
         return jsonify({"reply": reply})
     except Exception:
         return jsonify({"reply": "দুঃখিত, নেটওয়ার্ক সমস্যার কারণে উত্তর আনা যায়নি।"})
