@@ -44,10 +44,11 @@ def _build_system_prompt(live_context: str = "") -> str:
         f"STRICT RULES:\n"
         f"1. Understand Bengali, English, and Banglish (e.g. 'kmn aso', 'ajke koto tarik', 'ki koren', 'roja kobe') naturally.\n"
         f"2. Answer the user's actual question directly in 1 to 2 short, accurate sentences.\n"
-        f"3. NEVER repeat your previous answer and NEVER mention {CREATOR_NAME} or {CREATOR_LOCATION} unless asked who created or owns you. "
-        f"If asked, reply naturally in Bengali: আমাকে তৈরি করেছেন {CREATOR_NAME}, যিনি খুলনার খালিশপুরে থাকেন। (NEVER say 'থেকে আসেন' or 'আমার মালিক').\n"
-        f"4. NEVER guess or invent future dates (like Ramadan/Eid), prices, or live facts. Use CURRENT REAL-TIME DATE & TIME and LIVE WEB SEARCH RESULTS. "
-        f"If live data is missing and you are not 100% sure, say 'এই মুহূর্তে আমার কাছে এর নিশ্চিত লাইভ তথ্য নেই।'\n"
+        f"3. NEVER mention {CREATOR_NAME} or {CREATOR_LOCATION} UNLESS the user specifically asks who created YOU (KAIRO). "
+        f"If they ask about ANOTHER app or company (like 'Muse ar malik ka', 'Facebook er malik ke'), answer about THAT company, NOT {CREATOR_NAME}. "
+        f"Only if asked who made YOU (KAIRO), reply naturally: আমাকে তৈরি করেছেন {CREATOR_NAME}, যিনি খুলনার খালিশপুরে থাকেন।\n"
+        f"4. Always use CURRENT REAL-TIME DATE & TIME and LIVE WEB SEARCH RESULTS when provided. "
+        f"If live search has no results, answer helpfully from your knowledge (for Ramadan/Eid dates, mention moon sighting). Never get stuck repeating a refusal.\n"
         f"5. Reply in clean Bengali script (writing your name as কাইরো) for Bengali/Banglish, or English for English, with no excessive emojis."
     )
     if live_context:
@@ -75,16 +76,21 @@ def _needs_web_search(q: str) -> bool:
         "2026", "2027", "2028", "weather", "আবহাওয়া", "news", "খবর",
         "price", "দাম", "taka", "dollar", "gold", "সোনা", "score", "খেলা",
         "match", "cricket", "football", "who is", "what is", "where is", "when is",
-        "ceo", "president", "pm", "prime minister", "capital", "population",
+        "ceo", "president", "pm", "prime minister", "capital", "population", "malik", "মালিক", "owner", "founder", "company", "কোম্পানি",
         "result", "রেজাল্ট", "কখন", "কোথায়", "কে ", "কী ", "কিভাবে", "how to"
     )
     return any(t in low for t in triggers)
 
 def _rewrite_search_query(q: str) -> str:
     low = q.lower()
-    now_year = datetime.now(BD_TZ).year
+    now_bd = datetime.now(BD_TZ)
     year_match = re.search(r"\b(202[5-9]|203\d)\b", low)
-    yr = year_match.group(1) if year_match else str(now_year + 1 if "next" in low else now_year)
+    if year_match:
+        yr = year_match.group(1)
+    elif any(k in low for k in ("roja", "রোজা", "ramadan", "রমজান", "eid", "ঈদ")) and now_bd.month >= 4:
+        yr = str(now_bd.year + 1)
+    else:
+        yr = str(now_bd.year + 1 if "next" in low else now_bd.year)
 
     if any(k in low for k in ("roja", "রোজা", "ramadan", "রমজান")):
         return f"Ramadan {yr} start date Bangladesh"
@@ -96,6 +102,10 @@ def _rewrite_search_query(q: str) -> str:
         return "gold price today Bangladesh bajus"
     if any(k in low for k in ("dollar", "ডলার")):
         return "USD to BDT exchange rate today"
+    if any(k in low for k in ("malik", "মালিক", "owner", "founder")):
+        cleaned = re.sub(r"\b(ar|er|ka|ke|ki|malik|are)\b", " ", low)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        return f"{cleaned} owner founder company"
     return q
 
 def _fetch_live_context(q: str) -> str:
@@ -104,28 +114,25 @@ def _fetch_live_context(q: str) -> str:
     search_q = _rewrite_search_query(q)
     snippets = []
 
-    # Fast DuckDuckGo Lite search (strict 1.8s timeout)
+    # 1. Google News RSS (fast, never blocks Render IPs)
     try:
-        r = HTTP_SESSION.post(
-            "https://lite.duckduckgo.com/lite/",
-            data={"q": search_q},
-            timeout=1.8,
-        )
-        if r.status_code == 200:
-            raw_snips = re.findall(r'class=["\']result-snippet["\'][^>]*>(.*?)</td>', r.text, re.S)
-            for s in raw_snips[:3]:
-                clean_s = re.sub(r"<[^>]+>", " ", html_lib.unescape(s))
-                clean_s = re.sub(r"\s+", " ", clean_s).strip()
-                if clean_s:
-                    snippets.append(f"- {clean_s}")
+        rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(search_q)}&hl=en-BD&gl=BD&ceid=BD:en"
+        r2 = HTTP_SESSION.get(rss_url, timeout=2.0)
+        if r2.status_code == 200:
+            root = ET.fromstring(r2.content)
+            for item in root.findall(".//item")[:4]:
+                title = (item.findtext("title") or "").strip()
+                pub = (item.findtext("pubDate") or "").strip()
+                if title:
+                    snippets.append(f"- {title} ({pub})")
     except Exception as ex:
-        print("DDG_SEARCH_ERR:", repr(ex), flush=True)
+        print("RSS_SEARCH_ERR:", repr(ex), flush=True)
 
-    # Wikipedia fast fallback only if DDG returned nothing (strict 1.5s timeout)
-    if not snippets:
+    # 2. Wikipedia instant API if RSS returned fewer than 2 results
+    if len(snippets) < 2:
         try:
             wiki_url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={urllib.parse.quote(search_q)}&utf8=&format=json"
-            rw = HTTP_SESSION.get(wiki_url, timeout=1.5)
+            rw = HTTP_SESSION.get(wiki_url, timeout=1.8)
             if rw.status_code == 200:
                 for item in rw.json().get("query", {}).get("search", [])[:2]:
                     w_title = item.get("title", "")
@@ -136,7 +143,7 @@ def _fetch_live_context(q: str) -> str:
         except Exception as ex:
             print("WIKI_SEARCH_ERR:", repr(ex), flush=True)
 
-    return "\n".join(snippets[:4])
+    return "\n".join(snippets[:5])
 
 @app.route("/")
 def home():
