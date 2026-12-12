@@ -5,9 +5,12 @@ import re
 import requests
 import edge_tts
 from gtts import gTTS
-from flask import Flask, render_template, request, jsonify, send_file
+from flask import Flask, Response, jsonify, render_template, request, send_file, stream_with_context
 
 app = Flask(__name__)
+
+# Reuse TCP/TLS connections across requests to cut API handshake latency
+HTTP_SESSION = requests.Session()
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
@@ -23,7 +26,7 @@ CREATOR_LOCATION = os.getenv("CREATOR_LOCATION", "Khulna, Bangladesh (খুল�
 SYSTEM_PROMPT = (
     f"You are AURA AI, created by {CREATOR_NAME} from {CREATOR_LOCATION}. "
     f"STRICT RULES:\n"
-    f"1. Give SHORT, DIRECT, and ACCURATE answers (maximum 1 to 3 sentences) unless the user explicitly asks for a long explanation.\n"
+    f"1. Give SHORT, DIRECT, and ACCURATE answers (maximum 1 to 2 sentences) unless the user explicitly asks for a long explanation.\n"
     f"2. NEVER add unnecessary extra talk, filler, or unrequested details.\n"
     f"3. If asked who created you or who owns you, proudly say {CREATOR_NAME} from {CREATOR_LOCATION}.\n"
     f"4. Reply in natural, clean Bengali or English matching the user's language, with no excessive emojis."
@@ -56,7 +59,7 @@ def _detect_provider():
 def _pick_best_models(base_url: str, api_key: str, preferred: list) -> list:
     """Return accessible models prioritized strictly in preferred order."""
     try:
-        r = requests.get(
+        r = HTTP_SESSION.get(
             f"{base_url}/models",
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=10,
@@ -115,16 +118,16 @@ def chat():
                 messages.append({"role": "user", "content": user_msg})
 
             for model in models:
-                r = requests.post(
+                r = HTTP_SESSION.post(
                     f"{base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                     json={
                         "model": model,
                         "messages": messages,
                         "temperature": 0.4,
-                        "max_tokens": 220,
+                        "max_tokens": 150,
                     },
-                    timeout=25,
+                    timeout=20,
                 )
                 if r.status_code == 200:
                     reply = r.json()["choices"][0]["message"]["content"].strip()
@@ -146,9 +149,9 @@ def chat():
             payload = {
                 "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
                 "contents": contents,
-                "generationConfig": {"temperature": 0.4, "maxOutputTokens": 220},
+                "generationConfig": {"temperature": 0.4, "maxOutputTokens": 150},
             }
-            r = requests.post(url, json=payload, timeout=25)
+            r = HTTP_SESSION.post(url, json=payload, timeout=20)
             if r.status_code == 200:
                 reply = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
                 return jsonify({"reply": reply})
@@ -166,32 +169,38 @@ async def _synthesize_edge_tts(text: str, voice_name: str) -> bytes:
             buf.write(chunk["data"])
     return buf.getvalue()
 
-@app.route("/api/tts", methods=["POST"])
+@app.route("/api/tts", methods=["GET", "POST"])
 def tts():
-    data = request.get_json(silent=True) or {}
-    raw_text = (data.get("text") or "").strip()[:800]
-    gender = (data.get("gender") or "female").strip().lower()
+    if request.method == "GET":
+        raw_text = (request.args.get("text") or "").strip()[:800]
+        gender = (request.args.get("gender") or "female").strip().lower()
+    else:
+        data = request.get_json(silent=True) or {}
+        raw_text = (data.get("text") or "").strip()[:800]
+        gender = (data.get("gender") or "female").strip().lower()
+
     text = re.sub(r"[\*\_`#]+", "", raw_text).strip()
     if not text:
         return jsonify({"error": "Empty text"}), 400
 
     has_bangla = bool(re.search(r"[\u0980-\u09FF]", text))
 
-    # 1. Fish Audio S3 Pro Free (if FISH_API_KEY is set on Render)
+    # 1. Fish Audio S3 Pro Free with live chunk streaming for fast playback start
     if FISH_API_KEY:
         try:
             fish_payload = {
                 "text": text,
                 "format": "mp3",
-                "mp3_bitrate": 128,
-                "sample_rate": 44100,
+                "mp3_bitrate": 64,
+                "sample_rate": 32000,
+                "chunk_length": 150,
                 "latency": "balanced",
                 "normalize": True,
             }
             if FISH_VOICE_ID:
                 fish_payload["reference_id"] = FISH_VOICE_ID
 
-            fish_res = requests.post(
+            fish_res = HTTP_SESSION.post(
                 "https://api.fish.audio/v1/tts",
                 headers={
                     "Authorization": f"Bearer {FISH_API_KEY}",
@@ -199,27 +208,51 @@ def tts():
                     "model": FISH_MODEL or "s3-pro-free",
                 },
                 json=fish_payload,
+                stream=True,
                 timeout=25,
             )
-            if fish_res.status_code == 200 and fish_res.content:
-                return send_file(io.BytesIO(fish_res.content), mimetype="audio/mpeg")
+            if fish_res.status_code == 200:
+                def generate():
+                    try:
+                        for chunk in fish_res.iter_content(chunk_size=4096):
+                            if chunk:
+                                yield chunk
+                    finally:
+                        fish_res.close()
+
+                return Response(
+                    stream_with_context(generate()),
+                    mimetype="audio/mpeg",
+                    headers={"Cache-Control": "no-cache"},
+                )
             print("FISH_ERR:", fish_res.status_code, fish_res.text[:180], flush=True)
+            fish_res.close()
         except Exception as ex:
             print("FISH_EXC:", repr(ex), flush=True)
 
     # 2. ElevenLabs (if ELEVENLABS_API_KEY is set on Render)
     if ELEVENLABS_API_KEY:
         try:
-            el_url = f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVENLABS_VOICE_ID}"
-            el_res = requests.post(
+            el_url = f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVENLABS_VOICE_ID}/stream"
+            el_res = HTTP_SESSION.post(
                 el_url,
                 headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
                 json={"text": text, "model_id": "eleven_multilingual_v2"},
+                stream=True,
                 timeout=20,
             )
             if el_res.status_code == 200:
-                return send_file(io.BytesIO(el_res.content), mimetype="audio/mpeg")
+                def generate_el():
+                    try:
+                        for chunk in el_res.iter_content(chunk_size=4096):
+                            if chunk:
+                                yield chunk
+                    finally:
+                        el_res.close()
+
+                return Response(stream_with_context(generate_el()), mimetype="audio/mpeg")
             print("ELEVENLABS_ERR:", el_res.status_code, el_res.text[:150], flush=True)
+            el_res.close()
         except Exception as ex:
             print("ELEVENLABS_EXC:", repr(ex), flush=True)
 

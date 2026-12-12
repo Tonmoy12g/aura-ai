@@ -25,10 +25,15 @@
       z-index: 0;
       pointer-events: none;
       background:
-        radial-gradient(ellipse 75% 55% at 50% 18%, rgba(56, 189, 248, 0.14), transparent 70%),
-        radial-gradient(ellipse 65% 50% at 80% 80%, rgba(139, 92, 246, 0.14), transparent 70%),
-        radial-gradient(ellipse 60% 45% at 15% 85%, rgba(16, 185, 129, 0.09), transparent 70%),
+        radial-gradient(ellipse 80% 60% at 50% 15%, rgba(56, 189, 248, 0.17), transparent 70%),
+        radial-gradient(ellipse 65% 50% at 82% 82%, rgba(139, 92, 246, 0.16), transparent 70%),
+        radial-gradient(ellipse 60% 45% at 15% 85%, rgba(16, 185, 129, 0.11), transparent 70%),
         #02040a;
+      animation: auroraDrift 14s ease-in-out infinite alternate;
+    }
+    @keyframes auroraDrift {
+      0% { filter: hue-rotate(0deg) brightness(1); transform: scale(1); }
+      100% { filter: hue-rotate(14deg) brightness(1.08); transform: scale(1.04); }
     }
     .glass {
       background: rgba(10, 15, 30, 0.65);
@@ -135,7 +140,7 @@
   <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-full bg-slate-900/95 border border-cyan-400/40 text-cyan-200 text-xs shadow-xl"></div>
 
   <script>
-    // --- 3D Neural Particle Orb Animation ---
+    // --- Studio-Grade 3D Holographic Neural Core ---
     const orbCanvas = document.getElementById('orbCanvas');
     const octx = orbCanvas.getContext('2d');
     const W = orbCanvas.width, H = orbCanvas.height;
@@ -143,9 +148,29 @@
 
     let orbState = 'idle'; // idle | listening | thinking | speaking
     let t = 0;
+    let pointerTiltX = 0, pointerTiltY = 0;
+    let curC1 = [34, 211, 238], curC2 = [139, 92, 246], curR = 104, curEnergy = 0.2;
+    const pulseWaves = [];
 
-    // Generate 220 points on a Fibonacci sphere
-    const N = 220;
+    function triggerPulseWave() {
+      pulseWaves.push({ r: curR, alpha: 0.85 });
+    }
+
+    orbCanvas.addEventListener('pointermove', (e) => {
+      const rect = orbCanvas.getBoundingClientRect();
+      const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+      const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+      pointerTiltX = ny * 0.45;
+      pointerTiltY = nx * 0.45;
+    });
+    orbCanvas.addEventListener('pointerleave', () => {
+      pointerTiltX = 0;
+      pointerTiltY = 0;
+    });
+    orbCanvas.addEventListener('pointerdown', triggerPulseWave);
+
+    // 280 Fibonacci-sphere nodes for dense 3D neural constellation
+    const N = 280;
     const pts = [];
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
     for (let i = 0; i < N; i++) {
@@ -156,113 +181,156 @@
         ox: Math.cos(theta) * r,
         oy: y,
         oz: Math.sin(theta) * r,
-        phase: Math.random() * Math.PI * 2
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.7 + Math.random() * 0.6
       });
     }
 
-    const bgDust = Array.from({ length: 42 }, () => ({
+    const bgDust = Array.from({ length: 55 }, () => ({
       x: Math.random() * W,
       y: Math.random() * H,
-      r: Math.random() * 1.4 + 0.4,
-      sp: Math.random() * 0.4 + 0.15,
-      a: Math.random() * 0.45 + 0.15
+      r: Math.random() * 1.6 + 0.35,
+      sp: Math.random() * 0.45 + 0.12,
+      a: Math.random() * 0.5 + 0.15
     }));
+
+    function lerp(a, b, f) { return a + (b - a) * f; }
 
     function renderOrb() {
       octx.clearRect(0, 0, W, H);
-      const speed = orbState === 'thinking' ? 0.048 : orbState === 'speaking' ? 0.036 : orbState === 'listening' ? 0.03 : 0.014;
+
+      let targetC1 = [34, 211, 238], targetC2 = [139, 92, 246], targetR = 102, targetEnergy = 0.18, speed = 0.013;
+      if (orbState === 'listening') {
+        targetC1 = [16, 185, 129]; targetC2 = [34, 211, 238]; targetR = 112; targetEnergy = 0.65; speed = 0.028;
+      } else if (orbState === 'thinking') {
+        targetC1 = [217, 70, 239]; targetC2 = [99, 102, 241]; targetR = 104; targetEnergy = 0.5; speed = 0.046;
+      } else if (orbState === 'speaking') {
+        targetC1 = [56, 189, 248]; targetC2 = [244, 114, 182]; targetR = 114; targetEnergy = 1.0; speed = 0.036;
+      }
+
+      // Smooth state transitions (60fps interpolation)
+      for (let i = 0; i < 3; i++) {
+        curC1[i] = lerp(curC1[i], targetC1[i], 0.08);
+        curC2[i] = lerp(curC2[i], targetC2[i], 0.08);
+      }
+      curR = lerp(curR, targetR, 0.08);
+      curEnergy = lerp(curEnergy, targetEnergy, 0.09);
       t += speed;
 
-      // Floating micro-dust
+      const c1 = curC1.map(Math.round);
+      const c2 = curC2.map(Math.round);
+      const breath = Math.sin(t * 2.4) * (3 + curEnergy * 9) + Math.sin(t * 5.8) * (curEnergy * 4);
+      const baseR = curR + breath;
+
+      // Ambient drifting micro-stars
       for (const d of bgDust) {
-        d.y -= d.sp;
+        d.y -= d.sp * (1 + curEnergy);
         if (d.y < 0) { d.y = H; d.x = Math.random() * W; }
-        octx.fillStyle = `rgba(148, 226, 255, ${d.a})`;
+        octx.fillStyle = `rgba(186, 230, 253, ${d.a * (0.6 + curEnergy * 0.4)})`;
         octx.beginPath();
         octx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
         octx.fill();
       }
 
-      let baseR = 108;
-      let c1 = [34, 211, 238], c2 = [139, 92, 246];
-      if (orbState === 'listening') {
-        baseR = 118 + Math.sin(t * 4.5) * 10;
-        c1 = [16, 185, 129]; c2 = [34, 211, 238];
-      } else if (orbState === 'thinking') {
-        baseR = 106 + Math.sin(t * 5.5) * 7;
-        c1 = [217, 70, 239]; c2 = [99, 102, 241];
-      } else if (orbState === 'speaking') {
-        baseR = 116 + Math.sin(t * 7.5) * 15;
-        c1 = [56, 189, 248]; c2 = [244, 114, 182];
-      } else {
-        baseR = 108 + Math.sin(t * 2.2) * 4;
+      // Tap / state shockwave rings
+      for (let i = pulseWaves.length - 1; i >= 0; i--) {
+        const pw = pulseWaves[i];
+        pw.r += 3.8;
+        pw.alpha *= 0.94;
+        octx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${pw.alpha})`;
+        octx.lineWidth = 2;
+        octx.beginPath();
+        octx.arc(CX, CY, pw.r, 0, Math.PI * 2);
+        octx.stroke();
+        if (pw.alpha < 0.03) pulseWaves.splice(i, 1);
       }
 
-      // Multi-stop glowing plasma core
-      const coreGrad = octx.createRadialGradient(CX, CY, 6, CX, CY, baseR + 68);
-      coreGrad.addColorStop(0, `rgba(255, 255, 255, 0.28)`);
-      coreGrad.addColorStop(0.25, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.42)`);
-      coreGrad.addColorStop(0.6, `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, 0.16)`);
+      // Volumetric plasma core glow
+      const coreGrad = octx.createRadialGradient(CX, CY, 4, CX, CY, baseR + 82);
+      coreGrad.addColorStop(0, `rgba(255, 255, 255, ${0.22 + curEnergy * 0.2})`);
+      coreGrad.addColorStop(0.22, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${0.38 + curEnergy * 0.2})`);
+      coreGrad.addColorStop(0.55, `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, 0.16)`);
       coreGrad.addColorStop(1, 'rgba(0,0,0,0)');
       octx.fillStyle = coreGrad;
       octx.beginPath();
-      octx.arc(CX, CY, baseR + 68, 0, Math.PI * 2);
+      octx.arc(CX, CY, baseR + 82, 0, Math.PI * 2);
       octx.fill();
 
-      // Audio-reactive harmonic outer ring
-      const segs = 72;
-      octx.beginPath();
-      for (let i = 0; i <= segs; i++) {
-        const ang = (i / segs) * Math.PI * 2;
-        const amp = orbState === 'speaking' ? 14 * Math.sin(ang * 6 + t * 8)
-                  : orbState === 'listening' ? 9 * Math.sin(ang * 5 - t * 6)
-                  : 2.5 * Math.sin(ang * 4 + t * 2);
-        const rr = baseR + 22 + amp;
-        const px = CX + Math.cos(ang) * rr;
-        const py = CY + Math.sin(ang) * rr;
-        if (i === 0) octx.moveTo(px, py);
-        else octx.lineTo(px, py);
+      // Precision HUD tick ring + 64-bar radial spectrum equalizer
+      const bars = 64;
+      for (let i = 0; i < bars; i++) {
+        const ang = (i / bars) * Math.PI * 2 + t * 0.25;
+        const spec = (Math.sin(i * 0.9 + t * 7.5) * 0.5 + Math.cos(i * 1.7 - t * 5.2) * 0.5);
+        const barH = 3 + curEnergy * (7 + Math.abs(spec) * 18);
+        const rIn = baseR + 24;
+        const rOut = rIn + barH;
+        octx.strokeStyle = i % 2 === 0
+          ? `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${0.28 + curEnergy * 0.45})`
+          : `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, ${0.22 + curEnergy * 0.4})`;
+        octx.lineWidth = 1.8;
+        octx.beginPath();
+        octx.moveTo(CX + Math.cos(ang) * rIn, CY + Math.sin(ang) * rIn);
+        octx.lineTo(CX + Math.cos(ang) * rOut, CY + Math.sin(ang) * rOut);
+        octx.stroke();
       }
-      octx.closePath();
-      octx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.45)`;
-      octx.lineWidth = 1.6;
-      octx.stroke();
 
-      // 3D sphere projection
-      const cosY = Math.cos(t), sinY = Math.sin(t);
-      const cosX = Math.cos(t * 0.45), sinX = Math.sin(t * 0.45);
+      // 3 layered Siri-style harmonic energy ribbons
+      octx.save();
+      octx.globalCompositeOperation = 'lighter';
+      for (let w = 0; w < 3; w++) {
+        octx.beginPath();
+        const segs = 90;
+        const col = w === 0 ? c1 : w === 1 ? c2 : [255, 255, 255];
+        for (let i = 0; i <= segs; i++) {
+          const ang = (i / segs) * Math.PI * 2;
+          const wave = Math.sin(ang * (4 + w) + t * (4.5 + w * 1.8)) * (3 + curEnergy * 11)
+                     + Math.cos(ang * (2 + w) - t * 3.2) * (2 + curEnergy * 6);
+          const rr = baseR + 12 + wave;
+          const px = CX + Math.cos(ang) * rr;
+          const py = CY + Math.sin(ang) * rr;
+          if (i === 0) octx.moveTo(px, py);
+          else octx.lineTo(px, py);
+        }
+        octx.closePath();
+        octx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${w === 2 ? 0.16 : 0.34})`;
+        octx.lineWidth = w === 2 ? 1.1 : 1.7;
+        octx.stroke();
+      }
+      octx.restore();
+
+      // 3D sphere projection with pointer tilt
+      const rotY = t + pointerTiltY;
+      const rotX = t * 0.42 + pointerTiltX;
+      const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+      const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
       const projected = [];
 
       for (const p of pts) {
-        const wave = orbState === 'speaking'
-          ? Math.sin(t * 6.5 + p.phase) * 14
-          : orbState === 'listening'
-          ? Math.sin(t * 4.5 + p.phase) * 9
-          : Math.sin(t * 2 + p.phase) * 3;
+        const wave = Math.sin(t * (3.2 + curEnergy * 4.5) * p.speed + p.phase) * (2.5 + curEnergy * 13);
         const rNow = baseR + wave;
         const x1 = p.ox * cosY - p.oz * sinY;
         const z1 = p.oz * cosY + p.ox * sinY;
         const y2 = p.oy * cosX - z1 * sinX;
         const z2 = z1 * cosX + p.oy * sinX;
-        const scale = 330 / (330 - z2 * rNow * 0.55);
+        const scale = 340 / (340 - z2 * rNow * 0.55);
         const sx = CX + x1 * rNow * scale;
         const sy = CY + y2 * rNow * scale;
         const depth = (z2 + 1) / 2;
         projected.push({ sx, sy, depth, z2 });
       }
 
-      // Neural constellation filament connections between front particles
-      octx.lineWidth = 0.7;
+      // Neural constellation filament connections
+      octx.lineWidth = 0.75;
       for (let i = 0; i < projected.length; i += 2) {
         const a = projected[i];
-        if (a.depth < 0.45) continue;
+        if (a.depth < 0.48) continue;
         for (let j = i + 1; j < projected.length; j += 3) {
           const b = projected[j];
-          if (b.depth < 0.45) continue;
+          if (b.depth < 0.48) continue;
           const dx = a.sx - b.sx, dy = a.sy - b.sy;
           const dist2 = dx * dx + dy * dy;
-          if (dist2 < 1450) {
-            const alpha = (1 - dist2 / 1450) * 0.35 * a.depth;
+          if (dist2 < 1350) {
+            const alpha = (1 - dist2 / 1350) * (0.28 + curEnergy * 0.25) * a.depth;
             octx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${alpha})`;
             octx.beginPath();
             octx.moveTo(a.sx, a.sy);
@@ -272,36 +340,40 @@
         }
       }
 
+      // Depth-sorted glowing nodes
       projected.sort((a, b) => a.z2 - b.z2);
+      octx.save();
+      octx.globalCompositeOperation = 'lighter';
       for (const pt of projected) {
         const mix = pt.depth;
         const r = Math.round(c2[0] + (c1[0] - c2[0]) * mix);
         const g = Math.round(c2[1] + (c1[1] - c2[1]) * mix);
         const b = Math.round(c2[2] + (c1[2] - c2[2]) * mix);
-        const alpha = 0.25 + pt.depth * 0.75;
-        const size = 1.4 + pt.depth * 2.6;
+        const alpha = 0.2 + pt.depth * 0.8;
+        const size = 1.2 + pt.depth * (2.5 + curEnergy * 0.8);
         octx.beginPath();
         octx.arc(pt.sx, pt.sy, size, 0, Math.PI * 2);
         octx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
         octx.fill();
       }
+      octx.restore();
 
-      // Dual Holographic Gyroscope Rings
+      // Dual JARVIS-style rotating HUD gyroscope arcs
       octx.save();
       octx.translate(CX, CY);
-      octx.rotate(t * 0.8);
-      octx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.35)`;
-      octx.lineWidth = 1.5;
-      octx.setLineDash([12, 8]);
+      octx.rotate(t * 0.75);
+      octx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.42)`;
+      octx.lineWidth = 1.6;
+      octx.setLineDash([28, 12, 6, 12]);
       octx.beginPath();
-      octx.ellipse(0, 0, baseR + 36, (baseR + 36) * 0.34, 0.4, 0, Math.PI * 2);
+      octx.ellipse(0, 0, baseR + 40, (baseR + 40) * 0.34, 0.38, 0, Math.PI * 2);
       octx.stroke();
 
-      octx.rotate(-t * 1.45);
-      octx.strokeStyle = `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, 0.32)`;
-      octx.setLineDash([6, 10]);
+      octx.rotate(-t * 1.4);
+      octx.strokeStyle = `rgba(${c2[0]}, ${c2[1]}, ${c2[2]}, 0.36)`;
+      octx.setLineDash([14, 10]);
       octx.beginPath();
-      octx.ellipse(0, 0, baseR + 44, (baseR + 44) * 0.3, -0.5, 0, Math.PI * 2);
+      octx.ellipse(0, 0, baseR + 48, (baseR + 48) * 0.3, -0.48, 0, Math.PI * 2);
       octx.stroke();
       octx.restore();
 
@@ -399,7 +471,31 @@
       try { window.speechSynthesis.cancel(); } catch (e) {}
     }
 
-    // --- Neural Voice Output (/api/tts on Render, fallback to best browser voice) ---
+    // --- Neural Voice Output (Streaming /api/tts on Render, fallback to browser voice) ---
+    function speakBrowserFallback(clean, hasBangla) {
+      if (!('speechSynthesis' in window)) {
+        setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+        return;
+      }
+      try {
+        const utter = new SpeechSynthesisUtterance(clean);
+        const voices = window.speechSynthesis.getVoices();
+        const targetLang = hasBangla ? 'bn' : 'en';
+        const preferred = voices.find(v => v.lang.toLowerCase().startsWith(targetLang) && /google|natural|online/i.test(v.name))
+          || voices.find(v => v.lang.toLowerCase().startsWith(targetLang));
+        if (preferred) utter.voice = preferred;
+        utter.lang = hasBangla ? 'bn-BD' : 'en-US';
+        utter.rate = 1.0;
+        utter.pitch = voiceGender === 'male' ? 0.92 : 1.05;
+        utter.onstart = () => setOrbState('speaking', hasBangla ? 'AURA AI বলছে...' : 'AURA AI speaking...');
+        utter.onend = () => setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+        utter.onerror = () => setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+        window.speechSynthesis.speak(utter);
+      } catch (e) {
+        setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+      }
+    }
+
     async function speakText(text) {
       if (!voiceEnabled) return;
       stopSpeaking();
@@ -407,50 +503,29 @@
       if (!clean) return;
       const hasBangla = /[\u0980-\u09FF]/.test(clean);
 
-      // Try Render Neural TTS (/api/tts powered by edge-tts) first
       if (window.location.protocol.startsWith('http')) {
         try {
           setOrbState('speaking', hasBangla ? 'AURA AI বলছে...' : 'AURA AI speaking...');
-          const res = await fetch('/api/tts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: clean, gender: voiceGender })
-          });
-          if (res.ok) {
-            const blob = await res.blob();
-            const url = URL.createObjectURL(blob);
-            currentAudio = new Audio(url);
-            currentAudio.onended = () => {
-              URL.revokeObjectURL(url);
-              setOrbState('idle', 'ট্যাপ করে কথা বলুন');
-            };
-            currentAudio.onerror = () => setOrbState('idle', 'ট্যাপ করে কথা বলুন');
-            await currentAudio.play();
-            return;
-          }
+          const ttsUrl = `/api/tts?text=${encodeURIComponent(clean.slice(0, 800))}&gender=${encodeURIComponent(voiceGender)}&_=${Date.now()}`;
+          const audio = new Audio(ttsUrl);
+          audio.preload = 'auto';
+          currentAudio = audio;
+          let fellBack = false;
+          const onFail = () => {
+            if (fellBack || currentAudio !== audio) return;
+            fellBack = true;
+            speakBrowserFallback(clean, hasBangla);
+          };
+          audio.onended = () => {
+            if (currentAudio === audio) setOrbState('idle', 'ট্যাপ করে কথা বলুন');
+          };
+          audio.onerror = onFail;
+          await audio.play();
+          return;
         } catch (e) {}
       }
 
-      // Browser fallback with best available natural voice
-      if ('speechSynthesis' in window) {
-        try {
-          const utter = new SpeechSynthesisUtterance(clean);
-          const voices = window.speechSynthesis.getVoices();
-          const targetLang = hasBangla ? 'bn' : 'en';
-          const preferred = voices.find(v => v.lang.toLowerCase().startsWith(targetLang) && /google|natural|online/i.test(v.name))
-            || voices.find(v => v.lang.toLowerCase().startsWith(targetLang));
-          if (preferred) utter.voice = preferred;
-          utter.lang = hasBangla ? 'bn-BD' : 'en-US';
-          utter.rate = 1.0;
-          utter.pitch = voiceGender === 'male' ? 0.92 : 1.05;
-          utter.onstart = () => setOrbState('speaking', hasBangla ? 'AURA AI বলছে...' : 'AURA AI speaking...');
-          utter.onend = () => setOrbState('idle', 'ট্যাপ করে কথা বলুন');
-          utter.onerror = () => setOrbState('idle', 'ট্যাপ করে কথা বলুন');
-          window.speechSynthesis.speak(utter);
-        } catch (e) {
-          setOrbState('idle', 'ট্যাপ করে কথা বলুন');
-        }
-      }
+      speakBrowserFallback(clean, hasBangla);
     }
 
     // --- Speech Recognition (Voice Input) ---
