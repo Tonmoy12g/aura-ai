@@ -12,6 +12,9 @@ app = Flask(__name__)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROK_API_KEY = (os.getenv("GROK_API_KEY") or os.getenv("XAI_API_KEY") or "").strip()
+FISH_API_KEY = os.getenv("FISH_API_KEY", "").strip()
+FISH_VOICE_ID = os.getenv("FISH_VOICE_ID", "5a2f634843b94192a1c9859d715f1632").strip()
+FISH_MODEL = os.getenv("FISH_MODEL", "s3-pro-free").strip()
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "").strip()
 ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "j5PhP1QJv2DvlhRv3mEv").strip()
 CREATOR_NAME = os.getenv("CREATOR_NAME", "Tonmoy (তন্ময়)").strip()
@@ -66,7 +69,6 @@ def _pick_best_models(base_url: str, api_key: str, preferred: list) -> list:
             ordered = [m for m in preferred if m in available]
             if ordered:
                 return ordered
-            # Fallback only to chat-capable models, avoiding tiny/guard/audio models
             fallback = [
                 mid for mid in available
                 if any(k in mid.lower() for k in ("llama-3.3", "llama-4", "llama-3.1", "grok-3", "grok-2", "qwen", "gemma2"))
@@ -169,12 +171,43 @@ def tts():
     data = request.get_json(silent=True) or {}
     raw_text = (data.get("text") or "").strip()[:800]
     gender = (data.get("gender") or "female").strip().lower()
-    # Strip emojis and markdown symbols for cleaner voice output
     text = re.sub(r"[\*\_`#]+", "", raw_text).strip()
     if not text:
         return jsonify({"error": "Empty text"}), 400
 
-    # 1. Studio-quality Human Voice via ElevenLabs (if ELEVENLABS_API_KEY is set on Render)
+    has_bangla = bool(re.search(r"[\u0980-\u09FF]", text))
+
+    # 1. Fish Audio S3 Pro Free (if FISH_API_KEY is set on Render)
+    if FISH_API_KEY:
+        try:
+            fish_payload = {
+                "text": text,
+                "format": "mp3",
+                "mp3_bitrate": 128,
+                "sample_rate": 44100,
+                "latency": "balanced",
+                "normalize": True,
+            }
+            if FISH_VOICE_ID:
+                fish_payload["reference_id"] = FISH_VOICE_ID
+
+            fish_res = requests.post(
+                "https://api.fish.audio/v1/tts",
+                headers={
+                    "Authorization": f"Bearer {FISH_API_KEY}",
+                    "Content-Type": "application/json",
+                    "model": FISH_MODEL or "s3-pro-free",
+                },
+                json=fish_payload,
+                timeout=25,
+            )
+            if fish_res.status_code == 200 and fish_res.content:
+                return send_file(io.BytesIO(fish_res.content), mimetype="audio/mpeg")
+            print("FISH_ERR:", fish_res.status_code, fish_res.text[:180], flush=True)
+        except Exception as ex:
+            print("FISH_EXC:", repr(ex), flush=True)
+
+    # 2. ElevenLabs (if ELEVENLABS_API_KEY is set on Render)
     if ELEVENLABS_API_KEY:
         try:
             el_url = f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVENLABS_VOICE_ID}"
@@ -190,14 +223,13 @@ def tts():
         except Exception as ex:
             print("ELEVENLABS_EXC:", repr(ex), flush=True)
 
-    has_bangla = bool(re.search(r"[\u0980-\u09FF]", text))
     edge_voice = (
         ("bn-BD-PradeepNeural" if gender == "male" else "bn-BD-NabanitaNeural")
         if has_bangla
         else ("en-US-GuyNeural" if gender == "male" else "en-US-JennyNeural")
     )
 
-    # 2. Edge-TTS Neural Voice
+    # 3. Edge-TTS Neural Voice
     try:
         audio_bytes = asyncio.run(_synthesize_edge_tts(text, edge_voice))
         if audio_bytes:
@@ -205,7 +237,7 @@ def tts():
     except Exception:
         pass
 
-    # 3. Fallback gTTS
+    # 4. Fallback gTTS
     try:
         tts_obj = gTTS(text=text, lang=("bn" if has_bangla else "en"), slow=False)
         buf = io.BytesIO()
