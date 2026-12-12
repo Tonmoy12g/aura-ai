@@ -512,16 +512,39 @@
         }, stepMs);
       }
 
+      let imgNode = null;
+      function attachImage(url) {
+        if (!url || imgNode) return;
+        const wrapImg = document.createElement('div');
+        wrapImg.className = 'mt-2.5 rounded-2xl overflow-hidden border border-white/10 bg-black/40';
+        const link = document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = 'KAIRO Generated Image';
+        img.loading = 'lazy';
+        img.className = 'w-full max-w-[260px] h-auto block object-cover rounded-2xl';
+        link.appendChild(img);
+        wrapImg.appendChild(link);
+        bubble.appendChild(wrapImg);
+        imgNode = wrapImg;
+        chatBox.scrollTop = chatBox.scrollHeight;
+      }
+
       function finish(fullText) {
         if (timer) { clearInterval(timer); timer = null; }
         const finalTxt = fullText || savedText;
         if (finalTxt) {
+          const existingImg = imgNode;
           bubble.innerHTML = formatMsgHtml(finalTxt);
+          if (existingImg) bubble.appendChild(existingImg);
           chatBox.scrollTop = chatBox.scrollHeight;
         }
       }
 
-      return { startTyping, finish };
+      return { startTyping, finish, attachImage };
     }
 
     function initWelcome() {
@@ -681,6 +704,7 @@
       setOrbState('thinking', lang === 'bn-BD' ? 'ভাবছি...' : 'Thinking...');
 
       let reply = null;
+      let imageUrl = null;
 
       if (window.location.protocol.startsWith('http')) {
         try {
@@ -692,6 +716,7 @@
           if (res.ok) {
             const data = await res.json();
             if (data.reply) reply = data.reply;
+            if (data.image_url) imageUrl = data.image_url;
           }
         } catch (e) {}
       }
@@ -721,6 +746,7 @@
 
       history.push({ role: 'assistant', content: reply });
       const bubbleCtrl = createSyncedBubble();
+      if (imageUrl) bubbleCtrl.attachImage(imageUrl);
       if (voiceEnabled) {
         await speakText(reply, bubbleCtrl);
       } else {
