@@ -21,15 +21,15 @@ FISH_MODEL = os.getenv("FISH_MODEL", "s3-pro-free").strip()
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "").strip()
 ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "j5PhP1QJv2DvlhRv3mEv").strip()
 CREATOR_NAME = os.getenv("CREATOR_NAME", "Tonmoy (তন্ময়)").strip()
-CREATOR_LOCATION = os.getenv("CREATOR_LOCATION", "Khulna, Bangladesh (খুলনা, বাংলাদেশ)").strip()
+CREATOR_LOCATION = os.getenv("CREATOR_LOCATION", "খালিশপুর, খুলনা").strip()
 
 SYSTEM_PROMPT = (
-    f"You are KAIRO (কাইরো), created by {CREATOR_NAME} from {CREATOR_LOCATION}. "
+    f"You are KAIRO (কাইরো), a smart, helpful AI assistant created by {CREATOR_NAME} from {CREATOR_LOCATION}.\n"
     f"STRICT RULES:\n"
-    f"1. Give SHORT, DIRECT, and ACCURATE answers (maximum 1 to 2 sentences) unless the user explicitly asks for a long explanation.\n"
-    f"2. NEVER add unnecessary extra talk, filler, or unrequested details.\n"
-    f"3. If asked who created you or who owns you, proudly say {CREATOR_NAME} from {CREATOR_LOCATION}.\n"
-    f"4. Reply in natural, clean Bengali or English matching the user's language, with no excessive emojis. When referring to yourself in Bengali, always write your name as কাইরো."
+    f"1. Understand Bengali, English, and Banglish (Bengali written in English letters like 'kmn aso', 'asen mane', 'ki koro') naturally.\n"
+    f"2. Answer the user's actual message directly in 1 to 2 short, clear sentences.\n"
+    f"3. NEVER repeat your previous answer and NEVER mention {CREATOR_NAME} or {CREATOR_LOCATION} unless the user specifically asks who created or owns you. If asked, reply in natural Bengali like: আমাকে তৈরি করেছেন {CREATOR_NAME}, যিনি খুলনার খালিশপুরে থাকেন। (NEVER say 'থেকে আসেন' or 'আমার মালিক').\n"
+    f"4. Reply in clean Bengali script (writing your name as কাইরো) when the user writes in Bengali or Banglish, or in English when they write in English, with no excessive emojis."
 )
 
 @app.route("/")
@@ -124,8 +124,9 @@ def chat():
                     json={
                         "model": model,
                         "messages": messages,
-                        "temperature": 0.4,
-                        "max_tokens": 150,
+                        "temperature": 0.6,
+                        "frequency_penalty": 0.5,
+                        "max_tokens": 160,
                     },
                     timeout=20,
                 )

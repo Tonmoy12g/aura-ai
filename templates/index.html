@@ -88,7 +88,7 @@
           <span class="font-bold tracking-wider text-sm sm:text-base bg-gradient-to-r from-white via-cyan-200 to-violet-300 bg-clip-text text-transparent">KAIRO</span>
           <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
         </div>
-        <p id="headerCreator" class="text-[11px] text-slate-400 leading-none">By Tonmoy • Khulna, Bangladesh</p>
+        <p id="headerCreator" class="text-[11px] text-slate-400 leading-none">By Tonmoy • Khalishpur, Khulna</p>
       </div>
     </div>
 
@@ -407,7 +407,7 @@
     let history = [];
     let currentAudio = null;
     let creatorName = 'Tonmoy (তন্ময়)';
-    let creatorLocation = 'Khulna, Bangladesh (খুলনা, বাংলাদেশ)';
+    let creatorLocation = 'খালিশপুর, খুলনা';
     let voiceGender = 'female';
     let clientApiKey = '';
 
@@ -652,7 +652,7 @@
     function localSmartReply(q) {
       const low = q.toLowerCase();
       if (low.includes('কে তৈরি') || low.includes('create') || low.includes('who made') || low.includes('মালিক') || low.includes('পরিচয়')) {
-        return `আমি কাইরো! আমাকে তৈরি করেছেন ${creatorName}, ${creatorLocation} থেকে।`;
+        return `আমি কাইরো! আমাকে তৈরি করেছেন ${creatorName}, যিনি খুলনার খালিশপুরে থাকেন।`;
       }
       if (low.includes('hello') || low.includes('hi') || low.includes('হ্যালো') || low.includes('সালাম')) {
         return `হ্যালো! আমি কাইরো, ${creatorName}-এর তৈরি পার্সোনাল AI। বলুন, কীভাবে সাহায্য করতে পারি?`;
