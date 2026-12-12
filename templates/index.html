@@ -508,6 +508,7 @@
             return;
           }
           bubble.innerHTML = formatMsgHtml(cleanChars.slice(0, idx).join('')) + '<span class="inline-block w-1.5 h-3.5 ml-0.5 bg-cyan-400/80 align-middle animate-pulse"></span>';
+          if (imgNode) bubble.appendChild(imgNode);
           chatBox.scrollTop = chatBox.scrollHeight;
         }, stepMs);
       }

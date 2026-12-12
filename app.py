@@ -30,6 +30,7 @@ CREATOR_NAME = os.getenv("CREATOR_NAME", "Tonmoy (তন্ময়)").strip()
 CREATOR_LOCATION = os.getenv("CREATOR_LOCATION", "খালিশপুর, খুলনা").strip()
 
 BD_TZ = timezone(timedelta(hours=6))
+_MODEL_CACHE = {}
 
 def _build_system_prompt(live_context: str = "") -> str:
     now_bd = datetime.now(BD_TZ)
@@ -41,13 +42,13 @@ def _build_system_prompt(live_context: str = "") -> str:
         f"You are KAIRO (কাইরো), a smart, accurate AI assistant created by {CREATOR_NAME} from {CREATOR_LOCATION}.\n"
         f"CURRENT REAL-TIME DATE & TIME: {date_str}.\n"
         f"STRICT RULES:\n"
-        f"1. Understand Bengali, English, and Banglish (Bengali written in English letters like 'kmn aso', 'akon koto sal', 'roja kobe') naturally.\n"
+        f"1. Understand Bengali, English, and Banglish (e.g. 'kmn aso', 'ajke koto tarik', 'ki koren', 'roja kobe') naturally.\n"
         f"2. Answer the user's actual question directly in 1 to 2 short, accurate sentences.\n"
-        f"3. NEVER repeat your previous answer and NEVER mention {CREATOR_NAME} or {CREATOR_LOCATION} unless the user specifically asks who created or owns you. "
+        f"3. NEVER repeat your previous answer and NEVER mention {CREATOR_NAME} or {CREATOR_LOCATION} unless asked who created or owns you. "
         f"If asked, reply naturally in Bengali: আমাকে তৈরি করেছেন {CREATOR_NAME}, যিনি খুলনার খালিশপুরে থাকেন। (NEVER say 'থেকে আসেন' or 'আমার মালিক').\n"
-        f"4. NEVER guess or invent dates (like Ramadan/Eid), years, prices, scores, or facts. Use CURRENT REAL-TIME DATE & TIME and LIVE WEB SEARCH RESULTS below. "
-        f"If live data is missing and you are not 100% sure, honestly say 'এই মুহূর্তে আমার কাছে এর নিশ্চিত লাইভ তথ্য নেই।'\n"
-        f"5. Reply in clean Bengali script (writing your name as কাইরো) when the user writes in Bengali or Banglish, or in English when they write in English, with no excessive emojis."
+        f"4. NEVER guess or invent future dates (like Ramadan/Eid), prices, or live facts. Use CURRENT REAL-TIME DATE & TIME and LIVE WEB SEARCH RESULTS. "
+        f"If live data is missing and you are not 100% sure, say 'এই মুহূর্তে আমার কাছে এর নিশ্চিত লাইভ তথ্য নেই।'\n"
+        f"5. Reply in clean Bengali script (writing your name as কাইরো) for Bengali/Banglish, or English for English, with no excessive emojis."
     )
     if live_context:
         prompt += f"\n\nLIVE WEB SEARCH RESULTS (use these verified facts):\n{live_context}"
@@ -55,17 +56,29 @@ def _build_system_prompt(live_context: str = "") -> str:
 
 def _needs_web_search(q: str) -> bool:
     low = q.lower().strip()
-    if len(low) < 4:
+    if len(low) < 5:
         return False
-    # Skip only pure greetings, thanks, or creator-identity chatter
-    chitchat = (
-        "hi", "hello", "hey", "salam", "assalamu", "হ্যালো", "হাই", "সালাম",
-        "kmn aso", "kemon acho", "কেমন আছো", "ভালো আছো", "thanks", "thank you", "ধন্যবাদ",
-        "bye", "ok", "okay", "ঠিক আছে", "কে তৈরি", "who made you", "who created you"
+    # Date/time questions are already answered accurately by CURRENT REAL-TIME DATE & TIME
+    if any(w in low for w in ("koto tarik", "tarikh", "ajke ki bar", "koita baje", "koto sal", "time", "আজ কত তারিখ", "কয়টা বাজে")):
+        return False
+    # Casual chat doesn't need web search
+    casual = (
+        "hi", "hello", "hey", "salam", "হ্যালো", "হাই", "সালাম",
+        "kmn aso", "kemon acho", "ki koren", "ki koro", "কেমন আছো", "কী করেন",
+        "thanks", "thank you", "ধন্যবাদ", "bye", "ok", "okay", "কে তৈরি", "who made you"
     )
-    if any(low == c or (len(low) < 22 and c in low) for c in chitchat):
+    if any(low == c or (len(low) < 22 and c in low) for c in casual):
         return False
-    return True
+    # Search for factual/event/price/date/knowledge queries
+    triggers = (
+        "kobe", "কবে", "roja", "ramadan", "রমজান", "রোজা", "eid", "ঈদ",
+        "2026", "2027", "2028", "weather", "আবহাওয়া", "news", "খবর",
+        "price", "দাম", "taka", "dollar", "gold", "সোনা", "score", "খেলা",
+        "match", "cricket", "football", "who is", "what is", "where is", "when is",
+        "ceo", "president", "pm", "prime minister", "capital", "population",
+        "result", "রেজাল্ট", "কখন", "কোথায়", "কে ", "কী ", "কিভাবে", "how to"
+    )
+    return any(t in low for t in triggers)
 
 def _rewrite_search_query(q: str) -> str:
     low = q.lower()
@@ -91,16 +104,16 @@ def _fetch_live_context(q: str) -> str:
     search_q = _rewrite_search_query(q)
     snippets = []
 
-    # 1. DuckDuckGo Lite (fast HTML snippets)
+    # Fast DuckDuckGo Lite search (strict 1.8s timeout)
     try:
         r = HTTP_SESSION.post(
             "https://lite.duckduckgo.com/lite/",
             data={"q": search_q},
-            timeout=3.0,
+            timeout=1.8,
         )
         if r.status_code == 200:
             raw_snips = re.findall(r'class=["\']result-snippet["\'][^>]*>(.*?)</td>', r.text, re.S)
-            for s in raw_snips[:4]:
+            for s in raw_snips[:3]:
                 clean_s = re.sub(r"<[^>]+>", " ", html_lib.unescape(s))
                 clean_s = re.sub(r"\s+", " ", clean_s).strip()
                 if clean_s:
@@ -108,11 +121,11 @@ def _fetch_live_context(q: str) -> str:
     except Exception as ex:
         print("DDG_SEARCH_ERR:", repr(ex), flush=True)
 
-    # 2. Wikipedia instant factual summary fallback/supplement
-    if len(snippets) < 2:
+    # Wikipedia fast fallback only if DDG returned nothing (strict 1.5s timeout)
+    if not snippets:
         try:
             wiki_url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={urllib.parse.quote(search_q)}&utf8=&format=json"
-            rw = HTTP_SESSION.get(wiki_url, timeout=2.5)
+            rw = HTTP_SESSION.get(wiki_url, timeout=1.5)
             if rw.status_code == 200:
                 for item in rw.json().get("query", {}).get("search", [])[:2]:
                     w_title = item.get("title", "")
@@ -123,22 +136,7 @@ def _fetch_live_context(q: str) -> str:
         except Exception as ex:
             print("WIKI_SEARCH_ERR:", repr(ex), flush=True)
 
-    # 3. Google News RSS fallback/supplement
-    if len(snippets) < 3:
-        try:
-            rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(search_q)}&hl=en-BD&gl=BD&ceid=BD:en"
-            r2 = HTTP_SESSION.get(rss_url, timeout=2.5)
-            if r2.status_code == 200:
-                root = ET.fromstring(r2.content)
-                for item in root.findall(".//item")[:3]:
-                    title = (item.findtext("title") or "").strip()
-                    pub = (item.findtext("pubDate") or "").strip()
-                    if title:
-                        snippets.append(f"- {title} ({pub})")
-        except Exception as ex:
-            print("RSS_SEARCH_ERR:", repr(ex), flush=True)
-
-    return "\n".join(snippets[:6])
+    return "\n".join(snippets[:4])
 
 @app.route("/")
 def home():
@@ -148,29 +146,16 @@ def home():
 def health():
     return "OK", 200
 
-def _detect_provider():
-    raw_key = GROQ_API_KEY or GROK_API_KEY or GEMINI_API_KEY
-    if not raw_key:
-        return None, None
-    if raw_key.startswith("gsk_"):
-        return "groq", raw_key
-    if raw_key.startswith("xai-"):
-        return "xai", raw_key
-    if raw_key.startswith("AIza"):
-        return "gemini", raw_key
-    if GROQ_API_KEY:
-        return "groq", raw_key
-    if GROK_API_KEY:
-        return "xai", raw_key
-    return "gemini", raw_key
-
 def _pick_best_models(base_url: str, api_key: str, preferred: list) -> list:
-    """Return accessible models prioritized strictly in preferred order."""
+    """Return accessible models prioritized in preferred order (cached)."""
+    cache_key = f"{base_url}:{api_key[:8]}"
+    if cache_key in _MODEL_CACHE:
+        return _MODEL_CACHE[cache_key]
     try:
         r = HTTP_SESSION.get(
             f"{base_url}/models",
             headers={"Authorization": f"Bearer {api_key}"},
-            timeout=10,
+            timeout=5,
         )
         if r.status_code == 200:
             available = {
@@ -179,6 +164,7 @@ def _pick_best_models(base_url: str, api_key: str, preferred: list) -> list:
             }
             ordered = [m for m in preferred if m in available]
             if ordered:
+                _MODEL_CACHE[cache_key] = ordered
                 return ordered
             fallback = [
                 mid for mid in available
@@ -186,7 +172,9 @@ def _pick_best_models(base_url: str, api_key: str, preferred: list) -> list:
                 and not any(bad in mid.lower() for bad in ("guard", "whisper", "tts", "prompt"))
             ]
             if fallback:
-                return sorted(fallback)[:3]
+                res = sorted(fallback)[:3]
+                _MODEL_CACHE[cache_key] = res
+                return res
     except Exception as ex:
         print("MODEL_DISCOVER_ERR:", repr(ex), flush=True)
     return preferred
@@ -197,36 +185,8 @@ def _is_image_request(q: str) -> bool:
     has_action = any(w in low for w in ("বানা", "আঁক", "তৈরি", "দাও", "banaw", "banao", "ako", "dao", "draw", "create", "generate", "make"))
     return (has_img_noun and has_action) or low.startswith(("draw ", "imagine ", "/img ", "ছবি বানাও", "ছবি আঁকো"))
 
-def _call_llm_text(sys_prompt: str, user_msg: str, history: list, max_tokens: int = 170) -> str | None:
-    if GEMINI_API_KEY:
-        contents = []
-        for item in history[-6:]:
-            role = "model" if item.get("role") == "assistant" else "user"
-            txt = (item.get("content") or "").strip()
-            if txt:
-                contents.append({"role": role, "parts": [{"text": txt}]})
-        if not contents or contents[-1]["parts"][0]["text"] != user_msg:
-            contents.append({"role": "user", "parts": [{"text": user_msg}]})
-
-        for g_model in ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash", "gemini-2.0-flash"]:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{g_model}:generateContent?key={GEMINI_API_KEY}"
-            for use_search_tool in (True, False):
-                payload = {
-                    "system_instruction": {"parts": [{"text": sys_prompt}]},
-                    "contents": contents,
-                    "generationConfig": {"temperature": 0.4, "maxOutputTokens": max_tokens},
-                }
-                if use_search_tool:
-                    payload["tools"] = [{"google_search": {}}]
-                r = HTTP_SESSION.post(url, json=payload, timeout=18)
-                if r.status_code == 200:
-                    cands = r.json().get("candidates") or []
-                    if cands and cands[0].get("content", {}).get("parts"):
-                        reply = "".join(p.get("text", "") for p in cands[0]["content"]["parts"]).strip()
-                        if reply:
-                            return reply
-                print(f"AI_ERR: gemini/{g_model} (search={use_search_tool}) -> {r.status_code}: {r.text[:160]}", flush=True)
-
+def _call_llm_text(sys_prompt: str, user_msg: str, history: list, max_tokens: int = 160) -> str | None:
+    # 1. Try Groq / xAI first (ultra-fast <1s response)
     for prov, key in (("groq", GROQ_API_KEY), ("xai", GROK_API_KEY)):
         if not key:
             continue
@@ -248,24 +208,58 @@ def _call_llm_text(sys_prompt: str, user_msg: str, history: list, max_tokens: in
             if txt:
                 messages.append({"role": role, "content": txt})
         if messages[-1]["content"] != user_msg:
-            messages.append({"role": role if False else "user", "content": user_msg})
+            messages.append({"role": "user", "content": user_msg})
 
-        for model in models:
-            r = HTTP_SESSION.post(
-                f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                json={
-                    "model": model,
-                    "messages": messages,
-                    "temperature": 0.4,
-                    "frequency_penalty": 0.4,
-                    "max_tokens": max_tokens,
-                },
-                timeout=20,
-            )
-            if r.status_code == 200:
-                return r.json()["choices"][0]["message"]["content"].strip()
-            print(f"AI_ERR: {prov}/{model} -> {r.status_code}: {r.text[:160]}", flush=True)
+        for model in models[:2]:
+            try:
+                r = HTTP_SESSION.post(
+                    f"{base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                    json={
+                        "model": model,
+                        "messages": messages,
+                        "temperature": 0.4,
+                        "frequency_penalty": 0.4,
+                        "max_tokens": max_tokens,
+                    },
+                    timeout=10,
+                )
+                if r.status_code == 200:
+                    return r.json()["choices"][0]["message"]["content"].strip()
+                print(f"AI_ERR: {prov}/{model} -> {r.status_code}: {r.text[:150]}", flush=True)
+            except Exception as ex:
+                print(f"AI_EXC: {prov}/{model} -> {repr(ex)}", flush=True)
+
+    # 2. Fallback to Gemini (if GEMINI_API_KEY is set)
+    if GEMINI_API_KEY:
+        contents = []
+        for item in history[-6:]:
+            role = "model" if item.get("role") == "assistant" else "user"
+            txt = (item.get("content") or "").strip()
+            if txt:
+                contents.append({"role": role, "parts": [{"text": txt}]})
+        if not contents or contents[-1]["parts"][0]["text"] != user_msg:
+            contents.append({"role": "user", "parts": [{"text": user_msg}]})
+
+        for g_model in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.8-flash"]:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{g_model}:generateContent?key={GEMINI_API_KEY}"
+            payload = {
+                "system_instruction": {"parts": [{"text": sys_prompt}]},
+                "contents": contents,
+                "generationConfig": {"temperature": 0.4, "maxOutputTokens": max_tokens},
+            }
+            try:
+                r = HTTP_SESSION.post(url, json=payload, timeout=10)
+                if r.status_code == 200:
+                    cands = r.json().get("candidates") or []
+                    if cands and cands[0].get("content", {}).get("parts"):
+                        reply = "".join(p.get("text", "") for p in cands[0]["content"]["parts"]).strip()
+                        if reply:
+                            return reply
+                print(f"AI_ERR: gemini/{g_model} -> {r.status_code}: {r.text[:150]}", flush=True)
+            except Exception as ex:
+                print(f"AI_EXC: gemini/{g_model} -> {repr(ex)}", flush=True)
+
     return None
 
 @app.route("/api/chat", methods=["POST"])
@@ -280,7 +274,6 @@ def chat():
         return jsonify({"reply": f"আমি কাইরো ({CREATOR_NAME}, {CREATOR_LOCATION})।"})
 
     try:
-        # Handle free AI image generation requests
         if _is_image_request(user_msg):
             img_sys = (
                 "Convert the user's image request (in Bengali, Banglish, or English) into a short, vivid, "
@@ -298,7 +291,7 @@ def chat():
 
         live_context = _fetch_live_context(user_msg)
         sys_prompt = _build_system_prompt(live_context)
-        reply = _call_llm_text(sys_prompt, user_msg, history, max_tokens=170)
+        reply = _call_llm_text(sys_prompt, user_msg, history, max_tokens=160)
         if reply:
             return jsonify({"reply": reply})
         return jsonify({"reply": "দুঃখিত, এই মুহূর্তে উত্তর দেওয়া যাচ্ছে না।"})
@@ -330,7 +323,7 @@ def tts():
 
     has_bangla = bool(re.search(r"[\u0980-\u09FF]", text))
 
-    # 1. Fish Audio S3 Pro Free with live chunk streaming for fast playback start
+    # 1. Fish Audio S3 Pro Free with live chunk streaming
     if FISH_API_KEY:
         try:
             fish_payload = {
@@ -354,7 +347,7 @@ def tts():
                 },
                 json=fish_payload,
                 stream=True,
-                timeout=25,
+                timeout=20,
             )
             if fish_res.status_code == 200:
                 def generate():
@@ -384,7 +377,7 @@ def tts():
                 headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
                 json={"text": text, "model_id": "eleven_multilingual_v2"},
                 stream=True,
-                timeout=20,
+                timeout=15,
             )
             if el_res.status_code == 200:
                 def generate_el():
