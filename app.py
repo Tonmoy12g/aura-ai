@@ -4,6 +4,7 @@ import os
 import re
 import requests
 import edge_tts
+from gtts import gTTS
 from flask import Flask, render_template, request, jsonify, send_file
 
 app = Flask(__name__)
@@ -31,7 +32,6 @@ def health():
     return "OK", 200
 
 def _detect_provider():
-    """Auto-detect Groq (gsk_), xAI Grok (xai-), or Gemini API key regardless of env var name."""
     raw_key = GROQ_API_KEY or GROK_API_KEY or GEMINI_API_KEY
     if not raw_key:
         return None, None
@@ -39,11 +39,38 @@ def _detect_provider():
         return "groq", raw_key
     if raw_key.startswith("xai-"):
         return "xai", raw_key
-    if GROQ_API_KEY and not raw_key.startswith("AIza"):
+    if raw_key.startswith("AIza"):
+        return "gemini", raw_key
+    if GROQ_API_KEY:
         return "groq", raw_key
-    if GROK_API_KEY and not raw_key.startswith("AIza"):
+    if GROK_API_KEY:
         return "xai", raw_key
     return "gemini", raw_key
+
+def _discover_openai_compat_models(base_url: str, api_key: str, defaults: list) -> list:
+    """Query /models on Groq or xAI to get live accessible models, falling back to defaults."""
+    try:
+        r = requests.get(
+            f"{base_url}/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=10,
+        )
+        if r.status_code == 200:
+            ids = [
+                m["id"] for m in r.json().get("data", [])
+                if isinstance(m, dict) and m.get("id")
+                and not any(bad in m["id"].lower() for bad in ("whisper", "guard", "tts", "embed", "vision-preview"))
+            ]
+            # Prefer llama-3.3 / llama-3.1 / grok-3 / grok-2 / mixtral / gemma
+            ids.sort(key=lambda x: (
+                0 if any(k in x.lower() for k in ("llama-3.3", "grok-3", "grok-2", "llama-3.1-8b")) else 1,
+                x
+            ))
+            if ids:
+                return ids[:5]
+    except Exception as ex:
+        print("MODEL_DISCOVER_ERR:", repr(ex), flush=True)
+    return defaults
 
 @app.route("/api/chat", methods=["POST"])
 def chat():
@@ -59,16 +86,13 @@ def chat():
 
     try:
         if provider in ("groq", "xai"):
-            url = (
-                "https://api.groq.com/openai/v1/chat/completions"
-                if provider == "groq"
-                else "https://api.x.ai/v1/chat/completions"
-            )
-            models = (
-                ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+            base_url = "https://api.groq.com/openai/v1" if provider == "groq" else "https://api.x.ai/v1"
+            defaults = (
+                ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "gemma2-9b-it"]
                 if provider == "groq"
                 else ["grok-3-mini", "grok-3-latest", "grok-2-latest"]
             )
+            models = _discover_openai_compat_models(base_url, api_key, defaults)
             messages = [{"role": "system", "content": SYSTEM_PROMPT}]
             for item in history[-8:]:
                 role = "assistant" if item.get("role") == "assistant" else "user"
@@ -77,10 +101,9 @@ def chat():
                     messages.append({"role": role, "content": txt})
             if messages[-1]["content"] != user_msg:
                 messages.append({"role": "user", "content": user_msg})
-            last_err = ""
             for model in models:
                 r = requests.post(
-                    url,
+                    f"{base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                     json={"model": model, "messages": messages, "temperature": 0.7},
                     timeout=25,
@@ -88,8 +111,7 @@ def chat():
                 if r.status_code == 200:
                     reply = r.json()["choices"][0]["message"]["content"]
                     return jsonify({"reply": reply})
-                last_err = f"{provider}/{model} -> {r.status_code}: {r.text[:200]}"
-                print("AI_ERR:", last_err, flush=True)
+                print(f"AI_ERR: {provider}/{model} -> {r.status_code}: {r.text[:200]}", flush=True)
             return jsonify({"reply": "দুঃখিত, API Key বা মডেল সেটিংসে সমস্যা হচ্ছে—Render Logs চেক করুন।"})
 
         contents = []
@@ -117,7 +139,7 @@ def chat():
         print("AI_EXCEPTION:", repr(ex), flush=True)
         return jsonify({"reply": "দুঃখিত, নেটওয়ার্ক সমস্যার কারণে উত্তর আনা যায়নি।"})
 
-async def _synthesize_neural_tts(text: str, voice_name: str) -> bytes:
+async def _synthesize_edge_tts(text: str, voice_name: str) -> bytes:
     communicate = edge_tts.Communicate(text, voice_name)
     buf = io.BytesIO()
     async for chunk in communicate.stream():
@@ -134,16 +156,28 @@ def tts():
         return jsonify({"error": "Empty text"}), 400
 
     has_bangla = bool(re.search(r"[\u0980-\u09FF]", text))
-    if has_bangla:
-        voice = "bn-BD-PradeepNeural" if gender == "male" else "bn-BD-NabanitaNeural"
-    else:
-        voice = "en-US-GuyNeural" if gender == "male" else "en-US-JennyNeural"
+    edge_voice = (
+        ("bn-BD-PradeepNeural" if gender == "male" else "bn-BD-NabanitaNeural")
+        if has_bangla
+        else ("en-US-GuyNeural" if gender == "male" else "en-US-JennyNeural")
+    )
 
     try:
-        audio_bytes = asyncio.run(_synthesize_neural_tts(text, voice))
-        return send_file(io.BytesIO(audio_bytes), mimetype="audio/mpeg")
+        audio_bytes = asyncio.run(_synthesize_edge_tts(text, edge_voice))
+        if audio_bytes:
+            return send_file(io.BytesIO(audio_bytes), mimetype="audio/mpeg")
     except Exception as ex:
-        print("TTS_ERR:", repr(ex), flush=True)
+        print("EDGE_TTS_FALLBACK:", repr(ex), flush=True)
+
+    # Reliable HTTPS fallback via gTTS (works cleanly on Render IPs without WebSocket 403)
+    try:
+        tts_obj = gTTS(text=text, lang=("bn" if has_bangla else "en"), slow=False)
+        buf = io.BytesIO()
+        tts_obj.write_to_fp(buf)
+        buf.seek(0)
+        return send_file(buf, mimetype="audio/mpeg")
+    except Exception as ex2:
+        print("GTTS_ERR:", repr(ex2), flush=True)
         return jsonify({"error": "TTS failed"}), 500
 
 if __name__ == "__main__":
